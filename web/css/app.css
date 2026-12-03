@@ -62,7 +62,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #chart { flex: 1; min-height: 0; }
 
 /* 오른쪽: 접을 수 있는 패널 */
-#panel { width: 200px; border-left: 1px solid var(--line); padding: 10px 12px; font-size: 13px;
+#panel { width: 240px; border-left: 1px solid var(--line); padding: 10px 12px; font-size: 13px;
   overflow-y: auto; }
 body.panel-closed #panel { display: none; }
 #panel h3 { margin: 0 0 8px; font-size: 12px; color: var(--text-dim); font-weight: 600; }
@@ -74,3 +74,15 @@ body.panel-closed #panel { display: none; }
 #zone-text b { font-weight: 700; margin-right: 4px; }
 #zone-text small { color: var(--text-dim); margin-left: 4px; }
 #zone-text .note { display: block; margin: 4px 0 0; }
+
+/* 현재 상태 요약 */
+#summary { font-size: 12px; line-height: 1.5; }
+#summary .big { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+#summary .big span { font-size: 13px; margin-left: 6px; }
+#summary .kv { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
+#summary .kv > span { display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim);
+  min-width: 78px; }
+#summary .kv i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+#summary .kv small { display: block; color: var(--text-dim); }
+#summary .kv small.hl { display: inline; color: #b07800; font-weight: 700; margin-left: 4px; }
+#summary .note, #summary .dim { display: block; color: var(--text-dim); font-size: 11px; margin-top: 6px; }

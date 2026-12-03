@@ -123,5 +123,23 @@ const Ind = (() => {
     return { above, below };
   }
 
-  return { rsi, sma, vwma, volumeZones };
+  // 배열의 마지막 값과, 그보다 back칸 앞의 값으로 본 변화율 (기울기). 0.01 = +1%
+  function slope(values, back = 5) {
+    const n = values.length - 1;
+    const now = values[n], before = values[n - back];
+    if (now == null || before == null || before === 0) return null;
+    return (now - before) / before;
+  }
+
+  // 직전 마감된 봉의 거래량이 그 앞 period개 봉 평균의 몇 배인지 (진행 중인 봉은 제외)
+  function volumeRatio(volumes, period = 20) {
+    const n = volumes.length - 2; // 마지막(진행 중) 봉 제외
+    if (n - period < 0) return null;
+    let sum = 0;
+    for (let i = n - period; i < n; i++) sum += volumes[i];
+    const avg = sum / period;
+    return avg > 0 ? volumes[n] / avg : null;
+  }
+
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio };
 })();

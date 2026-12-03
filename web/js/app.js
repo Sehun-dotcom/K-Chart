@@ -177,6 +177,7 @@ function renderZones() {
     : { above: null, below: null };
   zoneBand.set(state.zoneResult);
   renderZoneText();
+  renderSummary(); // 봉이 바뀔 때마다 여기를 지나므로 요약도 함께 고친다
 }
 
 // RSI 눈금이 0~100에서 벗어나지 않도록 위아래 여백을 줄인다
@@ -337,6 +338,7 @@ $("presets").addEventListener("click", (e) => {
   } else {
     renderLines();
     renderControls();
+    renderSummary();
   }
 });
 
@@ -348,6 +350,7 @@ $("toggles").addEventListener("change", (e) => {
   setLines([...next]);
   renderLines();
   renderControls();
+  renderSummary();
 });
 
 // 매물대 토글과 가격 글 (차트 위에는 글을 쓰지 않는다)
@@ -355,12 +358,68 @@ function renderZoneText() {
   $("zone-on").checked = state.showZones;
   const el = $("zone-text");
   if (!state.showZones) { el.innerHTML = ""; return; }
-  const row = (label, z, cls) => z
+  const price = state.bars.at(-1)?.close;
+  const row = (label, z, cls, edge) => z
     ? `<div><b class="${cls}">${label}</b> ${fmtPrice(z.low)} ~ ${fmtPrice(z.high)}
-       <small>거래량 ${(z.share * 100).toFixed(0)}%</small></div>`
+       <small>${fmtPct(edge / price - 1)} · 거래량 ${(z.share * 100).toFixed(0)}%</small></div>`
     : `<div><b class="${cls}">${label}</b> 없음</div>`;
-  el.innerHTML = row("위", state.zoneResult.above, "up") + row("아래", state.zoneResult.below, "down")
-    + `<small class="note">최근 200봉 기준</small>`;
+  const { above, below } = state.zoneResult;
+  el.innerHTML = row("위", above, "up", above?.low) + row("아래", below, "down", below?.high)
+    + `<small class="note">최근 200봉 기준 · %는 현재가에서 구간 끝까지</small>`;
+}
+
+// ---------- 현재 상태 요약 (오른쪽 패널, 글로만) ----------
+const fmtPct = (r) => `${r > 0 ? "+" : ""}${(r * 100).toFixed(1)}%`;
+
+function renderSummary() {
+  const el = $("summary");
+  const bars = state.bars;
+  if (!bars.length) { el.innerHTML = `<div class="dim">불러오는 중…</div>`; return; }
+
+  const last = bars.at(-1);
+  const price = last.close;
+  const t = state.tickers.get(state.market);
+  const rows = [];
+
+  // 현재가와 전일 대비
+  rows.push(`<div class="big">${fmtPrice(price)}
+    ${t ? `<span class="${t.changeRate > 0 ? "up" : t.changeRate < 0 ? "down" : ""}">${fmtPct(t.changeRate)}</span>` : ""}</div>`);
+
+  // RSI: 수치와 어느 구간인지
+  const rsi = Ind.rsi(bars.map((b) => b.close), 14).at(-1);
+  if (rsi != null) {
+    const zone = rsi >= 70 ? "70 이상" : rsi >= RSI_HIGH ? "30~70" : rsi >= RSI_LOW ? "25~30 구간" : "25 미만";
+    const cls = rsi >= RSI_LOW && rsi < RSI_HIGH ? "hl" : "";
+    rows.push(`<div class="kv"><span>RSI(14)</span><b>${rsi.toFixed(1)}</b> <small class="${cls}">${zone}</small></div>`);
+  }
+
+  // 켜져 있는 선마다: 값, 현재가가 선보다 위/아래 몇 %, 선의 방향 (5봉 전 대비)
+  const closes = bars.map((b) => b.close), vols = bars.map((b) => b.volume);
+  for (const def of LINES) {
+    if (!state.lines.has(def.id)) continue;
+    const values = def.calc(closes, vols);
+    const v = values.at(-1);
+    if (v == null) {
+      rows.push(`<div class="kv"><span><i style="background:${def.color}"></i>${def.label}</span><small>봉 부족</small></div>`);
+      continue;
+    }
+    const s = Ind.slope(values, 5);
+    const dir = s == null ? "" : s > 0.001 ? "상승 중" : s < -0.001 ? "하락 중" : "보합";
+    const pos = price >= v ? "위" : "아래";
+    rows.push(`<div class="kv"><span><i style="background:${def.color}"></i>${def.label}</span>
+      <b>${fmtPrice(v)}</b>
+      <small>가격이 선 ${pos} ${fmtPct(price / v - 1)} · 선 ${dir}</small></div>`);
+  }
+
+  // 거래량: 직전 마감 봉이 최근 20봉 평균의 몇 배
+  const vr = Ind.volumeRatio(vols, 20);
+  if (vr != null) {
+    rows.push(`<div class="kv"><span>거래량</span><b>${vr.toFixed(1)}배</b>
+      <small>직전 마감 봉 / 최근 20봉 평균</small></div>`);
+  }
+
+  rows.push(`<small class="note">${UNIT_NAMES[state.unit]}봉 · 진행 중인 봉 포함 (거래량 제외)</small>`);
+  el.innerHTML = rows.join("");
 }
 
 $("zone-on").addEventListener("change", (e) => {
@@ -424,6 +483,7 @@ async function pollTickers() {
     const rows = await Api.getTickers(state.markets.map((m) => m.market));
     for (const t of rows) state.tickers.set(t.market, t);
     renderList();
+    renderSummary(); // 전일 대비 등락률
   } catch (e) {
     setStatus(e.message, true);
   } finally {
