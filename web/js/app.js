@@ -40,6 +40,8 @@ const state = {
   favs: new Set(store.get("favs", [])),
   lines: new Set(store.get("lines", PRESETS[0].lines)), // 처음 켜면 '기본' 프리셋 (선 2개)
   panelOpen: store.get("panelOpen", true),
+  showZones: store.get("showZones", false), // 매물대 (기본 꺼짐)
+  zoneResult: { above: null, below: null },
   markets: [],          // [{ market, korean_name, english_name }]
   tickers: new Map(),   // market -> { price, changeRate, value24h }
   query: "",
@@ -126,6 +128,53 @@ function renderLines() {
   }
 }
 
+// 매물대: 가격 칸 전체 폭에 옅은 띠로 그린다 (캔들 뒤쪽). 위=옅은 빨강, 아래=옅은 파랑.
+// 차트 라이브러리의 '프리미티브'로 직접 그린다. 라벨은 없고 가격은 오른쪽 패널에 글로 쓴다.
+const zoneBand = {
+  zones: { above: null, below: null },
+  series: null,
+  requestUpdate: null,
+  attached({ series, requestUpdate }) { this.series = series; this.requestUpdate = requestUpdate; },
+  detached() { this.series = null; },
+  set(zones) { this.zones = zones; this.requestUpdate?.(); },
+  updateAllViews() {},
+  paneViews() {
+    const self = this;
+    return [{
+      zOrder: () => "bottom",
+      renderer: () => ({
+        draw(target) {
+          target.useBitmapCoordinateSpace(({ context: ctx, bitmapSize, verticalPixelRatio }) => {
+            const s = self.series;
+            if (!s) return;
+            const fill = (z, color) => {
+              if (!z) return;
+              const y1 = s.priceToCoordinate(z.high), y2 = s.priceToCoordinate(z.low);
+              if (y1 == null || y2 == null) return;
+              const top = Math.round(Math.min(y1, y2) * verticalPixelRatio);
+              const h = Math.max(1, Math.round(Math.abs(y2 - y1) * verticalPixelRatio));
+              ctx.fillStyle = color;
+              ctx.fillRect(0, top, bitmapSize.width, h);
+            };
+            fill(self.zones.above, "rgba(239, 59, 59, 0.10)");
+            fill(self.zones.below, "rgba(47, 107, 255, 0.12)");
+          });
+        },
+      }),
+    }];
+  },
+};
+candles.attachPrimitive(zoneBand);
+
+function renderZones() {
+  const price = state.bars.at(-1)?.close;
+  state.zoneResult = state.showZones && price != null
+    ? Ind.volumeZones(state.bars, price)
+    : { above: null, below: null };
+  zoneBand.set(state.zoneResult);
+  renderZoneText();
+}
+
 // RSI 눈금이 0~100에서 벗어나지 않도록 위아래 여백을 줄인다
 rsiLine.priceScale().applyOptions({ scaleMargins: { top: 0.05, bottom: 0.05 } });
 
@@ -195,6 +244,7 @@ async function loadChart() {
   const seq = ++state.seq;
   const { market, unit } = state;
   state.bars = [];
+  renderZones(); // 이전 코인의 매물대를 지운다
   updateHeader();
   setStatus("불러오는 중…");
   try {
@@ -205,6 +255,7 @@ async function loadChart() {
     state.bars = bars;
     setAllData(bars);
     renderLines();
+    renderZones();
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}`);
   } catch (e) {
@@ -230,6 +281,7 @@ async function pollChart() {
       return;
     }
     applyBars(bars);
+    renderZones(); // 현재가가 움직이면 '위/아래' 구간이 바뀔 수 있다
     setStatus(`캔들 갱신 ${nowText()}`);
   } catch (e) {
     if (seq === state.seq) setStatus(e.message, true);
@@ -292,6 +344,25 @@ $("toggles").addEventListener("change", (e) => {
   setLines([...next]);
   renderLines();
   renderControls();
+});
+
+// 매물대 토글과 가격 글 (차트 위에는 글을 쓰지 않는다)
+function renderZoneText() {
+  $("zone-on").checked = state.showZones;
+  const el = $("zone-text");
+  if (!state.showZones) { el.innerHTML = ""; return; }
+  const row = (label, z, cls) => z
+    ? `<div><b class="${cls}">${label}</b> ${fmtPrice(z.low)} ~ ${fmtPrice(z.high)}
+       <small>거래량 ${(z.share * 100).toFixed(0)}%</small></div>`
+    : `<div><b class="${cls}">${label}</b> 없음</div>`;
+  el.innerHTML = row("위", state.zoneResult.above, "up") + row("아래", state.zoneResult.below, "down")
+    + `<small class="note">최근 200봉 기준</small>`;
+}
+
+$("zone-on").addEventListener("change", (e) => {
+  state.showZones = e.target.checked;
+  store.set("showZones", state.showZones);
+  renderZones();
 });
 
 $("panel-btn").addEventListener("click", () => {

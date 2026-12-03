@@ -53,6 +53,12 @@ body.panel-closed #panel { display: none; }
 #panel h3 { margin: 0 0 8px; font-size: 12px; color: #7d8590; font-weight: 600; }
 #toggles label { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
 #toggles i { width: 14px; height: 2px; display: inline-block; }
+#panel h3:not(:first-child) { margin-top: 18px; }
+#panel .tg { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; }
+#zone-text { margin-top: 8px; font-size: 12px; line-height: 1.7; }
+#zone-text b { font-weight: 600; margin-right: 4px; }
+#zone-text small { color: #6b7380; margin-left: 4px; }
+#zone-text .note { display: block; margin: 4px 0 0; }
 #status { margin-left: auto; color: #7d8590; font-size: 12px; }
 #status.error { color: #ff6b6b; }
 #chart { flex: 1; min-height: 0; }
