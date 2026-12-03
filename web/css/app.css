@@ -1,0 +1,10 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #0f1115; color: #d6d9de;
+  font-family: "Malgun Gothic", system-ui, sans-serif; }
+body { display: flex; flex-direction: column; }
+#top { display: flex; gap: 14px; align-items: center; padding: 8px 12px;
+  border-bottom: 1px solid #22262e; font-size: 14px; }
+#market { font-weight: 700; font-size: 16px; }
+#status { margin-left: auto; color: #7d8590; font-size: 12px; }
+#status.error { color: #ff6b6b; }
+#chart { flex: 1; min-height: 0; }
