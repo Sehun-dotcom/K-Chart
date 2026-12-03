@@ -1,4 +1,5 @@
 // 2단계: 코인 목록(검색, 즐겨찾기, 등락률), 봉 전환, 주기적 조회로 실시간 갱신.
+// 3단계: 가격 아래 별도 칸에 거래량, RSI(25~30 구간 표시).
 
 const UNIT_NAMES = { "15m": "15분", "1h": "1시간", "4h": "4시간", "1d": "일" };
 const CANDLE_COUNT = 600;
@@ -20,7 +21,7 @@ const state = {
   markets: [],          // [{ market, korean_name, english_name }]
   tickers: new Map(),   // market -> { price, changeRate, value24h }
   query: "",
-  lastBar: null,
+  bars: [],             // 현재 차트의 봉 (오래된 것 -> 최신)
   seq: 0,               // 코인/봉을 바꿀 때마다 증가. 늦게 도착한 이전 응답을 버린다.
 };
 
@@ -46,6 +47,84 @@ const candles = chart.addSeries(LightweightCharts.CandlestickSeries, {
   lastValueVisible: true,
 });
 
+// 아래 칸들은 가격 위에 겹치지 않는다. 선별 가격 라벨은 끈다 (현재가 라벨만 남김).
+const NO_LABELS = { lastValueVisible: false, priceLineVisible: false };
+
+// 칸 1: 거래량 (흐리게)
+const VOL_UP = "rgba(239, 59, 59, 0.45)";
+const VOL_DOWN = "rgba(47, 107, 255, 0.45)";
+const volume = chart.addSeries(LightweightCharts.HistogramSeries, {
+  ...NO_LABELS,
+  priceFormat: { type: "volume" },
+}, 1);
+
+// 칸 2: RSI (14, Wilder). 0~100 고정, 25~30 구간을 옅게 칠한다.
+const RSI_LOW = 25, RSI_HIGH = 30;
+const fixed0to100 = () => ({ priceRange: { minValue: 0, maxValue: 100 } });
+const rsiZone = chart.addSeries(LightweightCharts.BaselineSeries, {
+  ...NO_LABELS,
+  baseValue: { type: "price", price: RSI_LOW },
+  topFillColor1: "rgba(245, 197, 66, 0.18)",
+  topFillColor2: "rgba(245, 197, 66, 0.18)",
+  topLineColor: "rgba(0, 0, 0, 0)",
+  bottomFillColor1: "rgba(0, 0, 0, 0)",
+  bottomFillColor2: "rgba(0, 0, 0, 0)",
+  bottomLineColor: "rgba(0, 0, 0, 0)",
+  crosshairMarkerVisible: false,
+  autoscaleInfoProvider: fixed0to100,
+}, 2);
+const rsiLine = chart.addSeries(LightweightCharts.LineSeries, {
+  ...NO_LABELS,
+  color: "rgba(186, 160, 255, 0.85)",
+  lineWidth: 1,
+  priceFormat: { type: "price", precision: 1, minMove: 0.1 },
+  autoscaleInfoProvider: fixed0to100,
+}, 2);
+
+// 가격 칸 약 70%, 거래량 15%, RSI 15%
+const panes = chart.panes();
+panes[0].setStretchFactor(70);
+panes[1].setStretchFactor(15);
+panes[2].setStretchFactor(15);
+
+const volBar = (b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? VOL_UP : VOL_DOWN });
+
+// RSI는 전체 종가로 다시 계산한다 (600개라 가볍다). 계산은 Ind(indicators.js)에서만.
+function rsiPoints(bars) {
+  const values = Ind.rsi(bars.map((b) => b.close), 14);
+  return bars.map((b, i) => (values[i] == null ? { time: b.time } : { time: b.time, value: values[i] }));
+}
+
+function setAllData(bars) {
+  candles.setData(bars);
+  volume.setData(bars.map(volBar));
+  rsiLine.setData(rsiPoints(bars));
+  rsiZone.setData(bars.map((b) => ({ time: b.time, value: RSI_HIGH })));
+}
+
+// 새로 받은 봉을 state.bars에 반영하고, 바뀐 부분만 차트에 고친다.
+function applyBars(fresh) {
+  const bars = state.bars;
+  const changed = []; // 바뀐 봉의 위치 (시간 순)
+  for (const b of fresh) {
+    const last = bars.at(-1);
+    if (b.time === last.time) bars[bars.length - 1] = b;
+    else if (b.time > last.time) bars.push(b);
+    else continue; // 이미 마감된 이전 봉은 건드리지 않는다
+    changed.push(bars.length - 1);
+  }
+  if (!changed.length) return;
+  const pts = rsiPoints(bars); // 전체로 다시 계산해야 처음 불러온 값과 똑같다
+  // 차트는 마지막 점만 고치거나 뒤에 붙일 수 있으므로 시간 순서대로 넣는다.
+  for (const i of changed) {
+    const b = bars[i];
+    candles.update(b);
+    volume.update(volBar(b));
+    rsiZone.update({ time: b.time, value: RSI_HIGH });
+    rsiLine.update(pts[i]);
+  }
+}
+
 // 가격 크기에 맞춰 소수점 자릿수를 정한다 (저가 코인 대응).
 function decimalsFor(price) {
   if (price >= 100) return 0;
@@ -64,7 +143,7 @@ const nowText = () => new Date().toLocaleTimeString("ko-KR");
 async function loadChart() {
   const seq = ++state.seq;
   const { market, unit } = state;
-  state.lastBar = null;
+  state.bars = [];
   updateHeader();
   setStatus("불러오는 중…");
   try {
@@ -72,8 +151,8 @@ async function loadChart() {
     if (seq !== state.seq) return; // 그새 다른 코인/봉으로 바뀜
     const d = decimalsFor(bars.at(-1)?.close ?? 1000);
     candles.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 10 ** -d } });
-    candles.setData(bars);
-    state.lastBar = bars.at(-1) ?? null;
+    setAllData(bars);
+    state.bars = bars;
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}`);
   } catch (e) {
@@ -84,19 +163,18 @@ async function loadChart() {
 // 최근 봉 2개만 받아 마지막 봉을 고치거나 새 봉을 붙인다.
 let chartBusy = false;
 async function pollChart() {
-  if (chartBusy || document.hidden || !state.lastBar) return;
+  if (chartBusy || document.hidden || !state.bars.length) return;
   chartBusy = true;
   const seq = state.seq;
   try {
     const bars = await Api.getRecentCandles(state.market, state.unit, 2);
     if (seq !== state.seq || !bars.length) return;
-    if (bars[0].time > state.lastBar.time) {
+    if (bars[0].time > state.bars.at(-1).time) {
       // 오래 멈춰 있어서 빈 봉이 생겼다 → 전체 다시 받기
       loadChart();
       return;
     }
-    for (const b of bars) if (b.time >= state.lastBar.time) candles.update(b);
-    state.lastBar = bars.at(-1);
+    applyBars(bars);
     setStatus(`캔들 갱신 ${nowText()}`);
   } catch (e) {
     if (seq === state.seq) setStatus(e.message, true);
