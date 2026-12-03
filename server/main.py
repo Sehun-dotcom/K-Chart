@@ -23,15 +23,23 @@ UNITS = {
 }
 
 app = FastAPI()
-client = httpx.AsyncClient(timeout=10, headers={"Accept": "application/json"})
+client = httpx.AsyncClient(
+    timeout=httpx.Timeout(10, connect=4),
+    headers={"Accept": "application/json"},
+)
 _lock = asyncio.Lock()  # 요청을 한 줄로 세워 제한 초과를 줄인다
 
 
 async def upbit_get(path: str, params: dict):
-    """업비트 GET. 429(요청 초과)면 잠시 기다린 뒤 재시도."""
+    """업비트 GET. 429(요청 초과)나 연결 실패면 잠시 기다린 뒤 재시도."""
     async with _lock:
         for attempt in range(4):
-            r = await client.get(f"{UPBIT}/{path}", params=params)
+            try:
+                r = await client.get(f"{UPBIT}/{path}", params=params)
+            except httpx.TransportError:
+                # 가끔 첫 연결이 시간 초과된다. 다시 시도한다.
+                await asyncio.sleep(0.5)
+                continue
             if r.status_code == 429:
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue
@@ -39,7 +47,7 @@ async def upbit_get(path: str, params: dict):
             if r.status_code != 200:
                 raise HTTPException(r.status_code, r.text)
             return r.json(), r.headers.get("Remaining-Req")
-    raise HTTPException(429, "업비트 요청 제한 초과")
+    raise HTTPException(503, "업비트 연결 실패 또는 요청 제한 초과 (재시도 후에도 실패)")
 
 
 @app.get("/api/candles")
