@@ -1,0 +1,344 @@
+// 10단계: 분석 도구 — 스윙 고점/저점, 추세선.
+// 공통 규칙 (CLAUDE.md '분석 도구'):
+//  - 전부 기본 꺼짐, 한 번에 하나만 켠다. 켜져 있는 동안 이동평균선을 숨길 수 있다.
+//  - 가장 최근 구조 하나만 그린다. 판단 근거는 오른쪽 패널에 글로 쓴다.
+//  - 자동 해석은 '후보'. 기준점은 직접 끌어서 고칠 수 있다.
+// 이후 단계(차트 패턴, ABC, 엘리어트)도 TOOL_DEFS에 추가해 같은 틀을 쓴다.
+
+const TOOL_DEFS = [
+  { id: "trend", name: "추세선", desc: "최근 확정 저점 2개를 이은 지지선, 고점 2개를 이은 저항선" },
+];
+
+const Tools = (() => {
+  const COLORS = { support: "#1e5bd8", resistance: "#d92b2b", manual: "#3a3f47" };
+  const HIT_PX = 10;          // 기준점을 잡을 수 있는 거리
+  const overrides = new Map(); // "코인|봉" -> { support: {a,b}, resistance: {a,b} } (끌어서 고친 자동 선)
+  let model = { lines: [], points: [], info: null };
+  let drawing = null;        // 직접 긋기 중: { a?: {t,p}, hover?: {x,y} }
+  let drag = null;           // 끄는 중: { lineId, end }
+
+  const key = () => `${state.market}|${state.unit}`;
+  const ts = () => chart.timeScale();
+  const loadManual = () => store.get(`manualLines:${key()}`, []);
+  const saveManual = (list) => store.set(`manualLines:${key()}`, list);
+
+  let indexOf = new Map(); // 봉 time -> 위치
+  const at = (pt) => indexOf.get(pt.t);
+
+  // 선 위의 가격: 봉 위치 기준 직선
+  function lineValue(line, i) {
+    const ia = at(line.a), ib = at(line.b);
+    if (ia == null || ib == null || ia === ib) return null;
+    return line.a.p + ((line.b.p - line.a.p) * (i - ia)) / (ib - ia);
+  }
+
+  // ---------- 계산 ----------
+  function compute() {
+    indexOf = new Map(state.bars.map((b, i) => [b.time, i]));
+    model = { lines: [], points: [], info: null };
+    if (state.tool !== "trend" || state.bars.length < 10) return;
+
+    const bars = state.bars;
+    const sw = Ind.swings(bars, state.swingN);
+    const conf = (type) => sw.filter((s) => s.type === type && s.confirmed);
+    const pt = (s) => ({ t: bars[s.i].time, p: s.price });
+    const ov = overrides.get(key()) ?? {};
+
+    const autoLine = (id, type) => {
+      if (ov[id]) return { id, kind: id, auto: true, edited: true, ...ov[id] };
+      const c = conf(type).slice(-2);
+      if (c.length < 2) return null;
+      return { id, kind: id, auto: true, edited: false, a: pt(c[0]), b: pt(c[1]) };
+    };
+    const support = autoLine("support", "L");
+    const resistance = autoLine("resistance", "H");
+    for (const l of [support, resistance]) if (l) model.lines.push(l);
+    for (const m of loadManual()) model.lines.push({ ...m, kind: "manual", auto: false });
+
+    // 기준점 (실선 원) + 마지막 확정 점 뒤의 미확정 후보 (점선 원)
+    for (const l of model.lines) {
+      model.points.push({ ...l.a, kind: l.kind, confirmed: true });
+      model.points.push({ ...l.b, kind: l.kind, confirmed: true });
+    }
+    const unconfirmed = sw.filter((s) => !s.confirmed);
+    for (const s of unconfirmed) model.points.push({ ...pt(s), kind: s.type === "H" ? "resistance" : "support", confirmed: false });
+
+    model.info = { support, resistance, unconfirmed, lastConfirmed: { H: conf("H").at(-1), L: conf("L").at(-1) } };
+  }
+
+  // ---------- 그리기 (프리미티브) ----------
+  const prim = {
+    requestUpdate: null,
+    attached({ requestUpdate }) { this.requestUpdate = requestUpdate; },
+    detached() {},
+    updateAllViews() {},
+    paneViews() {
+      return [{
+        zOrder: () => "top",
+        renderer: () => ({
+          draw(target) {
+            target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => draw(ctx, mediaSize));
+          },
+        }),
+      }];
+    },
+  };
+
+  function xy(i, p) {
+    const x = ts().logicalToCoordinate(i);
+    const y = candles.priceToCoordinate(p);
+    return x == null || y == null ? null : { x, y };
+  }
+
+  function draw(ctx, size) {
+    if (!state.tool) return;
+    const last = state.bars.length - 1;
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    for (const l of model.lines) {
+      const ia = at(l.a), ib = at(l.b);
+      if (ia == null || ib == null || ia === ib) continue;
+      const from = Math.min(ia, ib);
+      const p1 = xy(from, lineValue(l, from));
+      const p2 = xy(last + 3, lineValue(l, last + 3)); // 오른쪽 끝까지 연장
+      if (!p1 || !p2) continue;
+      ctx.strokeStyle = COLORS[l.kind];
+      ctx.globalAlpha = l.auto ? 0.85 : 1;
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    for (const p of model.points) {
+      const i = at(p);
+      const c = i == null ? null : xy(i, p.p);
+      if (!c) continue;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, p.confirmed ? 4 : 5, 0, Math.PI * 2);
+      ctx.strokeStyle = COLORS[p.kind];
+      if (p.confirmed) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+      } else {
+        ctx.setLineDash([2, 2]); // 미확정 점은 점선
+      }
+      ctx.stroke();
+    }
+    // 직접 긋기 미리보기
+    if (drawing?.a && drawing.hover) {
+      const i = at(drawing.a);
+      const c = i == null ? null : xy(i, drawing.a.p);
+      if (c) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = COLORS.manual;
+        ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(drawing.hover.x, drawing.hover.y); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  candles.attachPrimitive(prim);
+  const redraw = () => prim.requestUpdate?.();
+
+  // ---------- 패널 ----------
+  function fmtBarTime(t) {
+    const d = new Date(t * 1000); // 한국 시간을 UTC처럼 넣어 두었으므로 UTC로 읽는다
+    const md = `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+    return state.unit === "1d" ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  }
+
+  function renderControls() {
+    const box = $("tool-box");
+    box.innerHTML = TOOL_DEFS.map((d) => `<label class="tg" title="${d.desc}">
+        <input type="checkbox" data-tool="${d.id}" ${state.tool === d.id ? "checked" : ""}> ${d.name} <small>(후보)</small>
+      </label>`).join("")
+      + `<label class="tg"><input type="checkbox" id="tool-hide-ma" ${state.toolHideMA ? "checked" : ""}>
+          도구 켜면 이동평균선 숨기기</label>`
+      + (state.tool ? `<label class="tg">스윙 판정 좌우 <input type="number" id="swing-n" min="2" max="20"
+          value="${state.swingN}"> 봉</label>
+        <div class="tool-btns">
+          <button id="tool-draw">${drawing ? "긋기 취소" : "직접 긋기"}</button>
+          <button id="tool-reset" title="끌어서 고친 자동 선을 원래대로">자동으로 되돌리기</button>
+        </div>` : "")
+      + `<div id="tool-text"></div>`;
+    renderText();
+  }
+
+  function lineText(name, l, cls) {
+    if (!l) return `<div><b class="${cls}">${name}</b> 확정된 점이 2개 미만</div>`;
+    const last = state.bars.length - 1;
+    const v = lineValue(l, last);
+    if (v == null) return `<div><b class="${cls}">${name}</b> 기준점이 불러온 봉 범위 밖</div>`;
+    const price = state.bars[last].close;
+    const per = (lineValue(l, last) - lineValue(l, last - 1)) / v;
+    return `<div><b class="${cls}">${name}</b>${l.edited ? ` <small class="edited">직접 고침</small>` : ""}
+      <small>${fmtBarTime(l.a.t)} ${fmtPrice(l.a.p)} → ${fmtBarTime(l.b.t)} ${fmtPrice(l.b.p)}</small>
+      <small>지금 위치 ${fmtPrice(v)} (현재가에서 ${fmtPct(v / price - 1)}) · 봉당 ${fmtPct(per)}</small></div>`;
+  }
+
+  function renderText() {
+    const el = $("tool-text");
+    if (!el) return;
+    if (drawing) {
+      el.innerHTML = `<p class="hint">${drawing.a ? "두 번째 점을 누르세요" : "가격 칸에서 첫 번째 점을 누르세요"} (Esc 취소)</p>`;
+      return;
+    }
+    if (state.tool !== "trend" || !model.info) { el.innerHTML = ""; return; }
+    const { support, resistance, unconfirmed } = model.info;
+    const unc = unconfirmed.map((s) => `<small>${s.type === "H" ? "고점" : "저점"} 후보 ${fmtBarTime(state.bars[s.i].time)}
+      ${fmtPrice(s.price)} (오른쪽 ${state.bars.length - 1 - s.i}/${state.swingN}봉)</small>`).join("");
+    const manual = loadManual();
+    el.innerHTML = lineText("지지선", support, "down") + lineText("저항선", resistance, "up")
+      + (unc ? `<div><b>미확정</b>${unc}</div>` : "")
+      + (manual.length ? `<div><b>직접 그은 선 ${manual.length}개</b>
+          ${manual.map((m, i) => `<small>${i + 1}. ${fmtBarTime(m.a.t)} → ${fmtBarTime(m.b.t)}
+            <button class="x" data-del="${m.id}" title="지우기">✕</button></small>`).join("")}
+          <button id="tool-clear">모두 지우기</button></div>` : "")
+      + `<small class="note">자동 선은 '후보'입니다. 원(기준점)을 끌어서 고칠 수 있습니다.
+          점선 원은 아직 오른쪽 ${state.swingN}봉이 안 지난 미확정 점.</small>`;
+  }
+
+  function refresh() {
+    compute();
+    redraw();
+    renderText();
+  }
+
+  function setTool(id) {
+    state.tool = id; // 한 번에 하나만: 다른 도구를 켜면 이전 것은 꺼진다
+    drawing = null;
+    renderLines();   // 이동평균선 숨기기/보이기
+    renderControls();
+    refresh();
+  }
+
+  // ---------- 조작: 패널 ----------
+  $("tool-box").addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.tool) return setTool(t.checked ? t.dataset.tool : null);
+    if (t.id === "tool-hide-ma") {
+      state.toolHideMA = t.checked;
+      store.set("toolHideMA", t.checked);
+      renderLines();
+    }
+    if (t.id === "swing-n") {
+      const n = Math.max(2, Math.min(20, Math.round(Number(t.value)) || 5));
+      t.value = n;
+      state.swingN = n;
+      store.set("swingN", n);
+      overrides.delete(key()); // 기준이 바뀌면 자동 선을 새로 잡는다
+      refresh();
+    }
+  });
+
+  $("tool-box").addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.id === "tool-draw") { drawing = drawing ? null : {}; renderControls(); redraw(); }
+    if (t.id === "tool-reset") { overrides.delete(key()); refresh(); }
+    if (t.id === "tool-clear") { saveManual([]); refresh(); }
+    if (t.dataset.del) { saveManual(loadManual().filter((m) => String(m.id) !== t.dataset.del)); refresh(); }
+  });
+
+  // ---------- 조작: 차트 (직접 긋기, 기준점 끌기) ----------
+  const chartEl = $("chart");
+
+  function pointFrom(x, y) {
+    const n = state.bars.length;
+    const logical = ts().coordinateToLogical(x);
+    const p = candles.coordinateToPrice(y);
+    if (logical == null || p == null || !n) return null;
+    const i = Math.max(0, Math.min(n - 1, Math.round(logical)));
+    return { t: state.bars[i].time, p };
+  }
+
+  const inPricePane = (y) => y >= 0 && y <= chart.panes()[0].getHeight();
+
+  // 클릭은 브라우저에서 직접 받는다. (차트 라이브러리는 두 번째 점을 빨리 누르면
+  // 더블클릭으로 보고 클릭을 버리기 때문)
+  chartEl.addEventListener("click", (e) => {
+    if (!drawing) return;
+    const { x, y } = localXY(e);
+    if (x < 0 || x > chart.timeScale().width() || !inPricePane(y)) return;
+    const pt = pointFrom(x, y);
+    if (!pt) return;
+    if (!drawing.a) { drawing.a = pt; renderText(); return; }
+    if (pt.t === drawing.a.t) return; // 같은 봉 두 번은 선이 안 됨
+    saveManual([...loadManual(), { id: Date.now(), a: drawing.a, b: pt }]);
+    drawing = null;
+    renderControls();
+    refresh();
+  });
+
+  chart.subscribeCrosshairMove((param) => {
+    if (!drawing?.a) return;
+    drawing.hover = param.point && inPricePane(param.point.y) ? { ...param.point } : null;
+    redraw();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && drawing) { drawing = null; renderControls(); redraw(); }
+  });
+
+  // 마우스 근처의 기준점 (자동 선 끝점, 직접 그은 선 끝점)
+  function hitAnchor(x, y) {
+    let best = null;
+    for (const l of model.lines) {
+      for (const end of ["a", "b"]) {
+        const i = at(l[end]);
+        const c = i == null ? null : xy(i, l[end].p);
+        if (!c) continue;
+        const d = Math.hypot(c.x - x, c.y - y);
+        if (d <= HIT_PX && (!best || d < best.d)) best = { d, lineId: l.id, end };
+      }
+    }
+    return best;
+  }
+
+  const localXY = (e) => {
+    const r = chartEl.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  // 차트가 화면을 끌어 움직이기 전에 먼저 가로챈다 (capture 단계)
+  chartEl.addEventListener("pointerdown", (e) => {
+    if (!state.tool || drawing || e.button !== 0) return;
+    const { x, y } = localXY(e);
+    const hit = hitAnchor(x, y);
+    if (!hit) return;
+    drag = hit;
+    chart.applyOptions({ handleScroll: false, handleScale: false });
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  chartEl.addEventListener("mousedown", (e) => { if (drag) { e.preventDefault(); e.stopPropagation(); } }, true);
+
+  window.addEventListener("pointermove", (e) => {
+    const { x, y } = localXY(e);
+    if (!drag) {
+      if (state.tool && !drawing) chartEl.style.cursor = hitAnchor(x, y) ? "grab" : "";
+      return;
+    }
+    const pt = pointFrom(x, y);
+    if (!pt) return;
+    chartEl.style.cursor = "grabbing";
+    if (drag.lineId === "support" || drag.lineId === "resistance") {
+      const l = model.lines.find((m) => m.id === drag.lineId);
+      const ov = overrides.get(key()) ?? {};
+      ov[drag.lineId] = { a: l.a, b: l.b, [drag.end]: pt };
+      overrides.set(key(), ov);
+    } else {
+      saveManual(loadManual().map((m) => (m.id === drag.lineId ? { ...m, [drag.end]: pt } : m)));
+    }
+    refresh();
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (!drag) return;
+    drag = null;
+    chartEl.style.cursor = "";
+    chart.applyOptions({ handleScroll: true, handleScale: true });
+  });
+
+  renderControls();
+  return { refresh, renderControls };
+})();

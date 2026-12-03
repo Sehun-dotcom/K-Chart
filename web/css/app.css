@@ -124,6 +124,23 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 #reco-form small { width: 50px; color: var(--text-dim); }
 #reco-reset { justify-self: start; font-size: 12px; padding: 4px 10px; }
 
+/* 분석 도구 */
+#panel h3 small { font-weight: 400; margin-left: 4px; }
+#tool-box .tg { padding: 3px 0; }
+#tool-box .tg small { color: var(--text-dim); }
+#swing-n { width: 46px; padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: 4px;
+  font: inherit; text-align: right; }
+.tool-btns { display: flex; gap: 4px; margin: 6px 0; }
+.tool-btns button, #tool-clear { background: var(--bg); border: 1px solid var(--line-strong); border-radius: 4px;
+  padding: 3px 8px; font-size: 11px; color: var(--text-dim); }
+#tool-text { font-size: 12px; line-height: 1.5; }
+#tool-text > div { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
+#tool-text small { display: block; color: var(--text-dim); }
+#tool-text small.edited { display: inline; color: #b07800; font-weight: 600; }
+#tool-text .note { margin-top: 6px; font-size: 11px; }
+#tool-text .hint { color: var(--down); font-weight: 600; }
+#tool-text .x { border: 0; background: none; color: var(--up); padding: 0 4px; font-size: 11px; }
+
 /* 현재 상태 요약 */
 #summary { font-size: 12px; line-height: 1.5; }
 #summary .big { font-size: 18px; font-weight: 700; margin-bottom: 6px; }

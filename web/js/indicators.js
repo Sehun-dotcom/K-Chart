@@ -141,5 +141,29 @@ const Ind = (() => {
     return avg > 0 ? volumes[n] / avg : null;
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio };
+  // 스윙 고점/저점. 좌우 n개 봉보다 높은(낮은) 봉.
+  //  - 왼쪽 n개보다는 반드시 높고(낮고), 오른쪽 봉들보다는 같거나 높다(낮다).
+  //  - 오른쪽에 n개 봉이 다 지나야 '확정'. 오른쪽 봉이 1~n-1개뿐이면 '미확정'(아직 바뀔 수 있음).
+  // 반환: [{ i, type: "H" | "L", price, confirmed }] (시간 순)
+  function swings(bars, n = 5) {
+    const out = [];
+    for (let i = n; i < bars.length - 1; i++) {
+      const right = Math.min(n, bars.length - 1 - i);
+      let isH = true, isL = true;
+      for (let k = 1; k <= n && (isH || isL); k++) {
+        if (bars[i - k].high >= bars[i].high) isH = false;
+        if (bars[i - k].low <= bars[i].low) isL = false;
+      }
+      for (let k = 1; k <= right && (isH || isL); k++) {
+        if (bars[i + k].high > bars[i].high) isH = false;
+        if (bars[i + k].low < bars[i].low) isL = false;
+      }
+      const confirmed = right === n;
+      if (isH) out.push({ i, type: "H", price: bars[i].high, confirmed });
+      if (isL) out.push({ i, type: "L", price: bars[i].low, confirmed });
+    }
+    return out;
+  }
+
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings };
 })();

@@ -41,6 +41,9 @@ const state = {
   lines: new Set(store.get("lines", PRESETS[0].lines)), // 처음 켜면 '기본' 프리셋 (선 2개)
   panelOpen: store.get("panelOpen", true),
   showZones: store.get("showZones", false), // 매물대 (기본 꺼짐)
+  tool: null,                                    // 켜진 분석 도구 (한 번에 하나, 켤 때마다 기본 꺼짐)
+  toolHideMA: store.get("toolHideMA", true),     // 도구가 켜져 있는 동안 이동평균선 숨기기
+  swingN: store.get("swingN", 5),                // 스윙 판정 좌우 봉 수
   zoneResult: { above: null, below: null },
   markets: [],          // [{ market, korean_name, english_name }]
   tickers: new Map(),   // market -> { price, changeRate, value24h }
@@ -119,10 +122,14 @@ function linePoints(def, bars) {
   return bars.map((b, i) => (values[i] == null ? { time: b.time } : { time: b.time, value: values[i] }));
 }
 
+// 분석 도구가 켜져 있고 '이동평균선 숨기기'가 체크되어 있으면 선을 잠시 숨긴다 (토글 설정은 그대로)
+const linesHidden = () => !!state.tool && state.toolHideMA;
+const lineShown = (id) => state.lines.has(id) && !linesHidden();
+
 function renderLines() {
   for (const def of LINES) {
     const s = lineSeries.get(def.id);
-    const on = state.lines.has(def.id);
+    const on = lineShown(def.id);
     s.applyOptions({ visible: on });
     s.setData(on && state.bars.length ? linePoints(def, state.bars) : []);
   }
@@ -178,6 +185,7 @@ function renderZones() {
   zoneBand.set(state.zoneResult);
   renderZoneText();
   renderSummary(); // 봉이 바뀔 때마다 여기를 지나므로 요약도 함께 고친다
+  if (typeof Tools !== "undefined") Tools.refresh(); // 분석 도구 (tools.js)
 }
 
 // RSI 눈금이 0~100에서 벗어나지 않도록 위아래 여백을 줄인다
@@ -217,7 +225,7 @@ function applyBars(fresh) {
   }
   if (!changed.length) return;
   const pts = rsiPoints(bars); // 전체로 다시 계산해야 처음 불러온 값과 똑같다
-  const onLines = LINES.filter((d) => state.lines.has(d.id))
+  const onLines = LINES.filter((d) => lineShown(d.id))
     .map((d) => [lineSeries.get(d.id), linePoints(d, bars)]);
   // 차트는 마지막 점만 고치거나 뒤에 붙일 수 있으므로 시간 순서대로 넣는다.
   for (const i of changed) {
