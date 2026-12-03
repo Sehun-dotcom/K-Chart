@@ -114,6 +114,9 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 .perf-sum th:first-child, .perf-sum td:first-child { text-align: left; }
 .perf-sum thead tr:first-child th { text-align: center; border-bottom: 0; }
 .perf-list td.dim { color: var(--text-dim); font-size: 11px; }
+.reco-table tr.kr-detail > td { background: var(--bg-soft); cursor: default; }
+.reco-table tr.kr-detail .reco-table { margin: 0; background: var(--bg); }
+.reco-table tr.kr-detail .reco-table tbody tr { cursor: default; }
 #reco-settings { margin-top: 18px; }
 #reco-settings summary { cursor: pointer; color: var(--text-dim); font-size: 12px; }
 #reco-form { display: grid; gap: 6px; margin-top: 8px; max-width: 520px; }

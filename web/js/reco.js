@@ -12,7 +12,11 @@ const RECO_FIELDS = [
   ["osLow", "4시간 RSI 하한", "", "oversold"],
   ["osHigh", "4시간 RSI 상한", "", "oversold"],
   ["patternMaxAgo", "이 봉 수보다 오래전에 돌파한 패턴은 제외", "봉", "pattern"],
+  ["krTopN", "코스피·코스닥 각각 시가총액 상위 (최대 100)", "종목", "krflow"],
+  ["krMinRatio", "외국인·기관 각각 순매수가 그날 거래량의", "% 이상", "krflow"],
+  ["krMinDays", "외국인·기관이 함께 순매수한 연속 일수", "일 이상", "krflow"],
 ];
+const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS };
 
 const MODE_DESC = {
   rising: "마감된 15분·1시간·4시간봉이 모두 종가 > MA50, MA50 상승 중, 종가 > VWMA100인 코인. "
@@ -20,13 +24,17 @@ const MODE_DESC = {
   oversold: "마감된 4시간봉 RSI가 정해진 구간(기본 25~30) 안에 있는 코인. RSI가 낮은 순서.",
   pattern: "1시간·4시간·일봉에서 가장 최근 패턴(삼각형·웨지·플래그·박스)이 잡힌 코인. "
     + "최근 3봉 안 돌파 → 진행 중(꼭짓점 가까운 순) → 그보다 앞서 돌파 순서. 스윙 판정 봉 수는 차트의 분석 도구 설정을 따릅니다.",
+  krflow: "국내주식: 외국인과 기관이 함께 순매수하는 종목 (코스피·코스닥 시가총액 상위, ETF 제외). "
+    + "순매수 수량이 그날 거래량에서 차지하는 비율과 함께 산 연속 일수로 봅니다. 연속 일수가 긴 순서. "
+    + "데이터: 네이버 금융 (연기금 구분 없음, 기관 = 연기금 포함 합계).",
 };
 const PATTERN_UNIT_NAMES = { "1h": "1시간", "4h": "4시간", "1d": "일" };
 
 const reco = {
   view: "chart",
   mode: store.get("recoMode", "rising"),
-  cfg: { ...Scan.DEFAULTS, ...store.get("recoCfg", {}) },
+  cfg: { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...store.get("recoCfg", {}) },
+  krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
   running: null, // 진행 중인 검색 표시 (객체가 바뀌면 이전 검색은 중단)
   last: {},      // 모드별 마지막 결과
 };
@@ -63,7 +71,10 @@ function renderReco() {
     return;
   }
 
-  $("reco-btc").innerHTML = `<div class="btc ${r.btc.warn ? "warn" : ""}">
+  $("reco-btc").innerHTML = r.mode === "krflow"
+    ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
+        · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
+    : `<div class="btc ${r.btc.warn ? "warn" : ""}">
     비트코인 4시간 추세: <b>${r.btc.label}</b>${r.btc.warn ? " — 하락 추세에서는 후보도 함께 밀리기 쉽습니다" : ""}</div>`;
 
   const ex = Object.entries(r.excluded).map(([k, v]) => `${k} ${v}`).join(" · ");
@@ -77,6 +88,7 @@ function renderReco() {
   }
 
   if (r.mode === "pattern") { $("reco-result").innerHTML = head + patternTable(r.results); return; }
+  if (r.mode === "krflow") { $("reco-result").innerHTML = head + krTable(r.results); return; }
 
   const rows = r.results.map((c, i) => `<tr data-market="${c.market}">
       <td class="rank">${i + 1}</td>
@@ -121,6 +133,43 @@ function patternTable(results) {
     <tbody>${rows}</tbody></table>
     <p class="dim">모두 '후보'이며 매수/매도 신호가 아닙니다. 방향 미정 패턴은 ↑위·↓아래 두 경우를 함께 적었습니다.
       줄을 누르면 그 봉 차트로 이동해 패턴이 켜집니다.</p>`;
+}
+
+// 국내 수급 결과 표. 줄을 누르면 최근 날짜별 수급을 펼쳐 본다 (차트는 없음).
+const krNum = (n) => (n == null ? "-" : `${n > 0 ? "+" : ""}${n.toLocaleString("ko-KR")}`);
+const krPct = (r) => (r == null ? "-" : `${(r * 100).toFixed(1)}%`);
+const krEok = (won) => `${won > 0 ? "+" : ""}${(won / 1e8).toLocaleString("ko-KR", { maximumFractionDigits: 0 })}억`;
+const krDate = (d) => `${Number(d.slice(4, 6))}/${Number(d.slice(6, 8))}`;
+
+function krTable(results) {
+  const rows = results.map((c, i) => {
+    const main = `<tr data-kr="${c.code}">
+      <td class="rank">${i + 1}</td>
+      <td><b>${esc(c.name)}</b><small>${c.code} · ${c.market === "KOSPI" ? "코스피" : "코스닥"}</small></td>
+      <td class="num">${c.price?.toLocaleString("ko-KR") ?? "-"}<small class="${c.changeRate > 0 ? "up" : c.changeRate < 0 ? "down" : ""}">${fmtPct(c.changeRate)}</small></td>
+      <td class="num score">${c.days}일</td>
+      <td class="num">${krPct(c.fr)}<small>${krNum(c.rows[0].foreign)}주</small></td>
+      <td class="num">${krPct(c.or)}<small>${krNum(c.rows[0].organ)}주</small></td>
+      <td class="num">${krEok(c.amount)}<small>${c.days > 1 ? `${c.days}일 합계 ${krPct(c.spanRatio)}` : ""}</small></td>
+      <td>${krDate(c.date)}<small class="${c.state === "잠정" ? "broken" : ""}">${c.state}</small></td>
+    </tr>`;
+    if (reco.krOpen !== c.code) return main;
+    const detail = c.rows.slice(0, 10).map((d) => `<tr>
+        <td>${krDate(d.date)}</td><td class="num">${d.close?.toLocaleString("ko-KR") ?? "-"}</td>
+        <td class="num ${d.foreign > 0 ? "up" : "down"}">${krNum(d.foreign)}</td>
+        <td class="num ${d.organ > 0 ? "up" : "down"}">${krNum(d.organ)}</td>
+        <td class="num">${krNum(d.individual)}</td>
+        <td class="num">${d.volume ? krPct((d.foreign + d.organ) / d.volume) : "-"}</td></tr>`).join("");
+    return main + `<tr class="kr-detail"><td></td><td colspan="7">
+      <table class="reco-table"><thead><tr><th>날짜</th><th>종가</th><th>외국인(주)</th><th>기관(주)</th><th>개인(주)</th>
+        <th>외+기 / 거래량</th></tr></thead><tbody>${detail}</tbody></table></td></tr>`;
+  }).join("");
+  return `<table class="reco-table">
+    <thead><tr><th></th><th>후보</th><th>현재가</th><th>함께 산 날</th><th>외국인 비율</th><th>기관 비율</th>
+      <th>외+기 금액</th><th>기준</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="dim">비율 = 그날 순매수 수량 ÷ 그날 거래량. 금액은 순매수 수량 × 종가로 낸 대략값.
+      모두 '후보'이며 매수/매도 신호가 아닙니다. 줄을 누르면 최근 10일 수급을 펼칩니다.</p>`;
 }
 
 // ---------- 성과 기록 ----------
@@ -221,29 +270,31 @@ $("reco-form").addEventListener("change", (e) => {
 
 $("reco-form").addEventListener("click", (e) => {
   if (e.target.id !== "reco-reset") return;
-  reco.cfg = { ...Scan.DEFAULTS };
+  reco.cfg = { ...RECO_DEFAULTS };
   store.set("recoCfg", {});
   renderForm();
 });
 
 $("reco-run").addEventListener("click", async () => {
   if (reco.running) { reco.running = null; $("reco-progress").textContent = "중지됨"; renderReco(); return; }
-  if (!state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
+  const mode = reco.mode;
+  if (mode !== "krflow" && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
 
   const token = {};
   reco.running = token;
-  const mode = reco.mode;
   renderReco();
   try {
-    const result = await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets,
-      (done, total, m) => {
-        if (reco.running !== token) return;
-        $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name}` : `${total}개 조회 완료`;
-      },
-      () => reco.running !== token);
+    const progress = (done, total, m) => {
+      if (reco.running !== token) return;
+      $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
+    };
+    const cancelled = () => reco.running !== token;
+    const result = mode === "krflow"
+      ? await KrFlow.run({ ...reco.cfg }, progress, cancelled)
+      : await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets, progress, cancelled);
     if (result) {
       reco.last[mode] = result;
-      if (mode !== "pattern") { // 성과 기록은 상승 정렬·과매도 반등 추천만 (9단계)
+      if (mode === "rising" || mode === "oversold") { // 성과 기록은 상승 정렬·과매도 반등 추천만 (9단계)
         const added = Perf.add(result, reco.cfg); // 4시간 안 같은 추천은 건너뜀
         $("reco-progress").textContent += ` · 성과 기록 ${added}개 저장`;
       }
@@ -258,6 +309,8 @@ $("reco-run").addEventListener("click", async () => {
 
 // 후보를 누르면 그 코인 차트로 이동 (상승 정렬은 1시간봉, 과매도 반등은 4시간봉으로)
 $("reco-result").addEventListener("click", (e) => {
+  const kr = e.target.closest("tr[data-kr]"); // 국내 수급: 펼치기/접기
+  if (kr) { reco.krOpen = reco.krOpen === kr.dataset.kr ? null : kr.dataset.kr; renderReco(); return; }
   const tr = e.target.closest("tr[data-market]");
   if (!tr) return;
   const unit = tr.dataset.unit ?? ((tr.dataset.mode ?? reco.mode) === "rising" ? "1h" : "4h");

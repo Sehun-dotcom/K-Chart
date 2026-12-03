@@ -42,6 +42,8 @@ const Api = (() => {
     } else if (path === "tickers") {
       upPath = "ticker";
       upParams = { markets: params.markets };
+    } else if (path === "kr/stocks" || path === "kr/trend") {
+      return naverNative(path, params);
     } else throw new Error(`알 수 없는 요청: ${path}`);
     const job = queue.then(() => upbitNative(upPath, upParams)).then(filter);
     queue = job.catch(() => {}); // 실패해도 다음 요청은 계속
@@ -67,6 +69,31 @@ const Api = (() => {
       return typeof r.data === "string" ? JSON.parse(r.data) : r.data;
     }
     throw new Error("업비트 연결 실패 또는 요청 제한 초과 (재시도 후에도 실패)");
+  }
+
+  // 폰: 네이버 금융 모바일도 네이티브 HTTP로 직접 (PC 서버의 /api/kr/... 와 같은 결과)
+  let naverQueue = Promise.resolve();
+  function naverNative(path, params) {
+    const url = path === "kr/stocks"
+      ? `https://m.stock.naver.com/api/stocks/marketValue/${params.market}`
+      : `https://m.stock.naver.com/api/stock/${params.code}/trend`;
+    const q = path === "kr/stocks" ? { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }
+      : { pageSize: String(params.size ?? 20) };
+    const job = naverQueue.then(async () => {
+      const http = window.Capacitor.Plugins.CapacitorHttp;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        let r;
+        try { r = await http.request({ method: "GET", url, params: q, connectTimeout: 3000, readTimeout: 10000 }); }
+        catch { await sleep(500); continue; }
+        await sleep(50);
+        if (r.status === 429) { await sleep(1000 * attempt); continue; }
+        if (r.status !== 200) throw new Error(`네이버 조회 실패 (${r.status})`);
+        return typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+      }
+      throw new Error("네이버 연결 실패 (재시도 후에도 실패)");
+    });
+    naverQueue = job.catch(() => {});
+    return job;
   }
 
   // 폰에서만: 상태 줄에 붙일 업비트 요청 그룹 (예: " · 그룹 candles"). origin이면 경고.
@@ -136,8 +163,41 @@ const Api = (() => {
     };
   }
 
+  // ---------- 국내주식 (네이버 금융, 키 없음) ----------
+  const num = (s) => (s == null || s === "N/A" ? null : Number(String(s).replace(/[,+%]/g, "")));
+
+  // 시가총액 순 종목 목록 (ETF 등은 빼고 일반 주식만). market: "KOSPI" | "KOSDAQ"
+  async function getKrStocks(market, size = 100) {
+    const j = await get("kr/stocks", { market, page: "1", size: String(size) });
+    return {
+      marketStatus: j.marketStatus, // "OPEN" | "CLOSE" 등
+      stocks: (j.stocks ?? []).filter((s) => s.stockEndType === "stock").map((s) => ({
+        code: s.itemCode, name: s.stockName, market,
+        price: num(s.closePriceRaw ?? s.closePrice),
+        changeRate: num(s.fluctuationsRatio) / 100,
+        value: num(s.accumulatedTradingValueRaw), // 오늘 거래대금 (원)
+        tradedAt: s.localTradedAt,
+      })),
+    };
+  }
+
+  // 날짜별 순매수 수량 (주). 결과는 최신 날짜가 먼저.
+  async function getKrTrend(code, size = 20) {
+    const rows = await get("kr/trend", { code, size: String(size) });
+    return rows.map((r) => ({
+      date: r.bizdate, // "20261203"
+      foreign: num(r.foreignerPureBuyQuant),
+      organ: num(r.organPureBuyQuant), // 기관 합계 (연기금 포함, 구분 없음)
+      individual: num(r.individualPureBuyQuant),
+      volume: num(r.accumulatedTradingVolume),
+      close: num(r.closePrice),
+      foreignHold: num(r.foreignerHoldRatio),
+    }));
+  }
+
   // 차트용 time(한국 시간을 UTC처럼 넣은 초)을 실제 시각(ms)으로
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
-  return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote };
+  return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
+    getKrStocks, getKrTrend };
 })();

@@ -98,5 +98,45 @@ async def tickers(markets: str = Query(..., pattern=r"^KRW-[A-Z0-9]+(,KRW-[A-Z0-
     return data
 
 
+# ---------- 국내주식: 네이버 금융 모바일 (키·로그인 없음, 비공식) ----------
+NAVER = "https://m.stock.naver.com/api"
+_naver_lock = asyncio.Lock()
+naver = httpx.AsyncClient(timeout=httpx.Timeout(10, connect=3),
+                          headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+
+
+async def naver_get(path: str, params: dict):
+    """네이버 GET. 한 줄로 세우고 0.05초 간격, 실패하면 3번까지 재시도."""
+    async with _naver_lock:
+        for attempt in range(1, 4):
+            try:
+                r = await naver.get(f"{NAVER}/{path}", params=params)
+            except httpx.TransportError as e:
+                log.warning("Naver connect failed (%s) %s - retry %d/3", type(e).__name__, path, attempt)
+                await asyncio.sleep(0.5)
+                continue
+            await asyncio.sleep(0.05)
+            if r.status_code == 429:
+                await asyncio.sleep(1.0 * attempt)
+                continue
+            if r.status_code != 200:
+                raise HTTPException(r.status_code, r.text[:200])
+            return r.json()
+    raise HTTPException(503, "네이버 연결 실패 (재시도 후에도 실패)")
+
+
+@app.get("/api/kr/stocks")
+async def kr_stocks(market: str = Query(..., pattern=r"^(KOSPI|KOSDAQ)$"),
+                    page: int = Query(1, ge=1, le=50), size: int = Query(100, ge=1, le=100)):
+    """시가총액 순 종목 목록."""
+    return await naver_get(f"stocks/marketValue/{market}", {"page": page, "pageSize": size})
+
+
+@app.get("/api/kr/trend")
+async def kr_trend(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$"), size: int = Query(20, ge=1, le=60)):
+    """종목의 날짜별 외국인·기관·개인 순매수 수량 (최신 날짜가 먼저)."""
+    return await naver_get(f"stock/{code}/trend", {"pageSize": size})
+
+
 # 화면 파일 (맨 마지막에 등록해야 /api 경로를 가리지 않는다)
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
