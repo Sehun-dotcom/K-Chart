@@ -1,4 +1,4 @@
-// 9단계: 추천 성과 기록. 조건을 고칠 근거로 쓴다.
+// 9단계: 추천 성과 기록 (+ 매수/매도 후보 성과). 조건을 고칠 근거로 쓴다.
 //  - 추천될 때마다 시각, 가격, 조건, 점수, 그때의 조건 설정값을 저장한다 (기기별 localStorage).
 //  - 같은 모드에서 같은 코인이 4시간 안에 다시 추천되면 새로 저장하지 않는다 (같은 추천의 중복 방지).
 //  - 4시간, 24시간이 지나면 그 사이 15분봉으로 수익률, 최대 상승, 최대 하락을 계산하고
@@ -31,6 +31,28 @@ const Perf = (() => {
       added++;
     }
     save(list);
+    return added;
+  }
+
+  // 매수/매도 후보(타점) 기록. 차트에서 후보를 켜면 그 차트에 나온 후보를 저장한다 (지난 봉의 후보 포함).
+  //  - 시각 = 신호 봉이 마감된 때, 가격 = 그 봉 종가. 같은 코인·봉·종류·시각은 한 번만.
+  //  - 15분·1시간·4시간봉만 (일봉 후보에 4시간·24시간 결과는 맞지 않는다).
+  const SIG_UNITS = { "15m": 15 * 60 * 1000, "1h": H, "4h": 4 * H };
+  function addSignals(market, name, unit, bars, sigs) {
+    if (!SIG_UNITS[unit] || !sigs.length) return 0;
+    const list = load();
+    const ids = new Set(list.map((r) => r.id));
+    let added = 0;
+    for (const s of sigs) {
+      const t = Api.barStartMs(bars[s.i]) + SIG_UNITS[unit];
+      const id = `sig-${market}-${unit}-${s.kind}-${t}`;
+      if (ids.has(id) || t > Date.now()) continue;
+      list.push({ id, t, mode: "sig", kind: s.kind, side: s.side, unit, market, name,
+        price: s.price, reasons: [s.reason], r4: null, r24: null });
+      ids.add(id);
+      added++;
+    }
+    if (added) save(list.sort((a, b) => a.t - b.t));
     return added;
   }
 
@@ -97,28 +119,39 @@ const Perf = (() => {
     return changed;
   }
 
-  // 모드별 요약: 개수, 결과가 나온 개수, 평균 수익률, 플러스 비율, 비트코인 대비 평균 초과 수익
+  // 요약 묶음: 추천 2가지 + 타점 후보 4가지. sign: 매도 후보는 '내려가면 맞음'이라 -1을 곱해 같은 기준으로 본다.
+  const GROUPS = [
+    { key: "rising", sign: 1, match: (r) => r.mode === "rising" },
+    { key: "oversold", sign: 1, match: (r) => r.mode === "oversold" },
+    { key: "sig:trend", sign: 1, match: (r) => r.mode === "sig" && r.kind === "trend" },
+    { key: "sig:oversold", sign: 1, match: (r) => r.mode === "sig" && r.kind === "oversold" },
+    { key: "sig:trendOut", sign: -1, match: (r) => r.mode === "sig" && r.kind === "trendOut" },
+    { key: "sig:overheat", sign: -1, match: (r) => r.mode === "sig" && r.kind === "overheat" },
+  ];
+
+  // 묶음별 요약: 개수, 결과가 나온 개수, 평균 수익률, 맞은 비율, 비트코인 대비 평균 초과 수익
+  //  (매도 후보는 부호를 뒤집는다: 매도 뒤 5% 내리면 +5%로 센다. 최대↑/↓는 가격 그대로)
   function summary(list) {
     const out = {};
-    for (const mode of ["rising", "oversold"]) {
-      const recs = list.filter((r) => r.mode === mode);
-      out[mode] = { count: recs.length };
+    for (const g of GROUPS) {
+      const recs = list.filter(g.match);
+      out[g.key] = { count: recs.length, sign: g.sign };
       for (const [k] of WINDOWS) {
         const done = recs.filter((r) => r[k]);
         const avg = (f) => (done.length ? done.reduce((a, r) => a + f(r), 0) / done.length : null);
         const withBtc = done.filter((r) => r[k].btc != null);
-        out[mode][k] = {
+        out[g.key][k] = {
           n: done.length,
-          avgRet: avg((r) => r[k].ret),
-          winRate: done.length ? done.filter((r) => r[k].ret > 0).length / done.length : null,
+          avgRet: avg((r) => g.sign * r[k].ret),
+          winRate: done.length ? done.filter((r) => g.sign * r[k].ret > 0).length / done.length : null,
           avgMaxUp: avg((r) => r[k].maxUp),
           avgMaxDown: avg((r) => r[k].maxDown),
-          avgVsBtc: withBtc.length ? withBtc.reduce((a, r) => a + (r[k].ret - r[k].btc), 0) / withBtc.length : null,
+          avgVsBtc: withBtc.length ? withBtc.reduce((a, r) => a + g.sign * (r[k].ret - r[k].btc), 0) / withBtc.length : null,
         };
       }
     }
     return out;
   }
 
-  return { load, add, update, summary };
+  return { load, add, addSignals, update, summary, GROUPS };
 })();

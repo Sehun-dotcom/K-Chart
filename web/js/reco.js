@@ -200,7 +200,9 @@ function krTable(results) {
 }
 
 // ---------- 성과 기록 ----------
-const MODE_NAME = { rising: "상승 정렬", oversold: "과매도 반등" };
+const MODE_NAME = { rising: "상승 정렬", oversold: "과매도 반등",
+  "sig:trend": "▲ 추세 진입", "sig:oversold": "▲ 과매도 반등", "sig:trendOut": "▼ 추세 이탈", "sig:overheat": "▼ 과열 꺾임" };
+const recGroup = (r) => (r.mode === "sig" ? `sig:${r.kind}` : r.mode);
 const pctCell = (v) => (v == null ? "-" : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${fmtPct(v)}</span>`);
 const fmtDateTime = (ms) => {
   const d = new Date(ms);
@@ -208,8 +210,8 @@ const fmtDateTime = (ms) => {
 };
 
 function renderPerf() {
-  $("reco-desc").textContent = "추천될 때마다 저장하고, 4시간·24시간 뒤 결과를 같은 구간 비트코인과 비교합니다. "
-    + "결과는 앱이 열려 있을 때 채워집니다 (5분마다 확인).";
+  $("reco-desc").textContent = "추천될 때마다, 그리고 차트에서 매수/매도 후보를 켰을 때 그 후보를 저장하고, "
+    + "4시간·24시간 뒤 결과를 같은 구간 비트코인과 비교합니다. 결과는 앱이 열려 있을 때 채워집니다 (5분마다 확인).";
   $("reco-btc").innerHTML = "";
   const list = Perf.load();
   if (!list.length) {
@@ -227,12 +229,14 @@ function renderPerf() {
         <td class="num">${pctCell(x.avgVsBtc)}</td>
         <td class="num">${pctCell(x.avgMaxUp)} / ${pctCell(x.avgMaxDown)}</td>`;
     };
-    return `<tr><td><b>${MODE_NAME[mode]}</b><small>기록 ${s.count}개</small></td>${cells("r4")}${cells("r24")}</tr>`;
+    return `<tr class="nohover"><td><b>${MODE_NAME[mode]}</b><small>기록 ${s.count}개${s.sign < 0 ? " · 내리면 +" : ""}</small></td>${cells("r4")}${cells("r24")}</tr>`;
   };
+  const sigRows = Perf.GROUPS.filter((g) => g.key.startsWith("sig:") && sum[g.key].count).map((g) => sumRow(g.key)).join("");
   const summaryTable = `<table class="reco-table perf-sum">
     <thead><tr><th rowspan="2"></th><th colspan="5">4시간 뒤</th><th colspan="5">24시간 뒤</th></tr>
-    <tr>${"<th>결과</th><th>평균 수익</th><th>플러스 비율</th><th>BTC 대비</th><th>평균 최대↑/↓</th>".repeat(2)}</tr></thead>
-    <tbody>${sumRow("rising")}${sumRow("oversold")}</tbody></table>`;
+    <tr>${"<th>결과</th><th>평균 수익</th><th>맞은 비율</th><th>BTC 대비</th><th>평균 최대↑/↓</th>".repeat(2)}</tr></thead>
+    <tbody><tr class="nohover sub"><td colspan="11">추천</td></tr>${sumRow("rising")}${sumRow("oversold")}
+      ${sigRows ? `<tr class="nohover sub"><td colspan="11">매수/매도 후보 (차트 타점)</td></tr>${sigRows}` : ""}</tbody></table>`;
 
   const now = Date.now();
   const res = (rec, k, hours) => {
@@ -244,16 +248,17 @@ function renderPerf() {
     return `<td class="num">${pctCell(x.ret)}<small>BTC ${pctCell(x.btc)}</small></td>
       <td class="num">${pctCell(x.maxUp)}<small>${pctCell(x.maxDown)}</small></td>`;
   };
-  const rows = list.slice().reverse().slice(0, 300).map((r) => `<tr data-market="${r.market}" data-mode="${r.mode}">
+  const rows = list.slice().reverse().slice(0, 300).map((r) => `<tr data-market="${r.market}" data-mode="${r.mode}"${r.unit ? ` data-unit="${r.unit}"` : ""}>
       <td class="num">${fmtDateTime(r.t)}</td>
-      <td>${MODE_NAME[r.mode]}</td>
+      <td>${MODE_NAME[recGroup(r)]}${r.unit ? `<small>${UNIT_NAMES[r.unit]}봉</small>` : ""}</td>
       <td><b>${esc(r.name)}</b><small>${r.market.slice(4)}</small></td>
       <td class="num">${r.mode === "rising" ? r.score : "-"}</td>
       <td class="num">${fmtPrice(r.price)}</td>
       ${res(r, "r4", 4)}${res(r, "r24", 24)}
     </tr>`).join("");
 
-  $("reco-result").innerHTML = summaryTable + `<p class="dim">BTC 대비 = 후보 수익률 - 같은 구간 비트코인 수익률 (평균)</p>
+  $("reco-result").innerHTML = summaryTable + `<p class="dim">BTC 대비 = 후보 수익률 - 같은 구간 비트코인 수익률 (평균).
+      매도 후보(▼)는 '내려가면 맞음'이라 평균 수익·맞은 비율·BTC 대비의 부호를 뒤집어 셉니다 (아래 목록의 수익률은 가격 그대로).</p>
     <table class="reco-table perf-list">
     <thead><tr><th>추천 시각</th><th>모드</th><th>후보</th><th>점수</th><th>추천가</th>
       <th>4시간 수익</th><th>최대↑ / ↓</th><th>24시간 수익</th><th>최대↑ / ↓</th></tr></thead>

@@ -380,7 +380,10 @@ function renderZoneText() {
 }
 
 // ---------- 현재 상태 요약 (오른쪽 패널, 글로만) ----------
-const fmtPct = (r) => `${r > 0 ? "+" : ""}${(r * 100).toFixed(1)}%`;
+const fmtPct = (r) => {
+  const v = Math.round(r * 1000) / 10 || 0; // -0.04% 같은 값이 "-0.0%"로 보이지 않게
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+};
 
 function renderSummary() {
   const el = $("summary");
@@ -439,6 +442,7 @@ function renderSummary() {
 const SIG_SHOW = 6;
 const SIG_COLOR = { buy: "#0e7c86", sell: "#b07800" };
 const sigMarkers = LightweightCharts.createSeriesMarkers(candles, []);
+let lastSigKey = "";
 
 function renderSignals() {
   const el = $("sig-text");
@@ -449,7 +453,15 @@ function renderSignals() {
     el.innerHTML = state.showSignals ? `<small class="note">봉이 부족합니다</small>` : "";
     return;
   }
-  const recent = Ind.signals(bars).slice(-SIG_SHOW);
+  const all = Ind.signals(bars);
+  const recent = all.slice(-SIG_SHOW);
+  // 성과 기록에 저장 (추천 탭 '성과 기록'). 후보 목록이 바뀔 때만 (3초마다 갱신되므로)
+  const sigKey = `${state.market}|${state.unit}|${all.length}|${all.at(-1)?.i ?? ""}|${bars.length}`;
+  if (sigKey !== lastSigKey) {
+    lastSigKey = sigKey;
+    const name = state.markets.find((m) => m.market === state.market)?.korean_name ?? state.market;
+    if (Perf.addSignals(state.market, name, state.unit, bars, all) && typeof updatePerf === "function") updatePerf();
+  }
   sigMarkers.setMarkers(recent.map((s) => ({
     time: bars[s.i].time, position: s.side === "buy" ? "belowBar" : "aboveBar",
     shape: s.side === "buy" ? "arrowUp" : "arrowDown", color: SIG_COLOR[s.side], size: 0.8,
@@ -464,7 +476,8 @@ function renderSignals() {
       <b style="color:${SIG_COLOR[s.side]}">${s.side === "buy" ? "▲ 매수" : "▼ 매도"} 후보 · ${s.name}</b>
       <small>${fmtT(bars[s.i].time)} (${last - s.i}봉 전) · 종가 ${fmtPrice(s.price)} → 지금 ${fmtPct(price / s.price - 1)}</small>
       <small>${s.reason}${s.ma50 != null ? ` · MA50 ${fmtPrice(s.ma50)}` : ""}</small></div>`).join("") : `<div><small>최근 ${bars.length}봉 안에 후보 없음</small></div>`)
-    + `<small class="note">마감된 봉 기준. 기존 규칙(상승 정렬·과매도·추격 방지)을 신호로 옮긴 '후보'이며 매수/매도 권유가 아닙니다.</small>`;
+    + `<small class="note">마감된 봉 기준. 기존 규칙(상승 정렬·과매도·추격 방지)을 신호로 옮긴 '후보'이며 매수/매도 권유가 아닙니다.
+        15분·1시간·4시간봉 후보는 추천 탭 '성과 기록'에 저장되어 4시간·24시간 뒤 결과가 쌓입니다.</small>`;
 }
 
 $("sig-on").addEventListener("change", (e) => {

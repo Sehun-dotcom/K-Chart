@@ -118,6 +118,8 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 .perf-sum th:first-child, .perf-sum td:first-child { text-align: left; }
 .perf-sum thead tr:first-child th { text-align: center; border-bottom: 0; }
 .perf-list td.dim { color: var(--text-dim); font-size: 11px; }
+.perf-sum tr.sub td { text-align: left; font-size: 11px; font-weight: 600; color: var(--text-dim);
+  background: var(--bg-soft); padding: 4px 8px; }
 #reco h4.kr-h { margin: 16px 0 2px; font-size: 13px; }
 .reco-table tbody tr.nohover { cursor: default; }
 .reco-table tbody tr.nohover:hover { background: none; }
