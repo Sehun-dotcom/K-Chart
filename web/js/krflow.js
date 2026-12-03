@@ -1,4 +1,4 @@
-// 국내주식 수급 쏠림 '후보' 검색 (네이버 금융, 키·로그인 없음).
+// 국내주식 수급 쏠림 '후보' 검색과 주도 섹터 (네이버 금융, 키·로그인 없음).
 // 외국인과 기관이 함께 순매수하는 종목. 상승을 보장하지 않는다. 조건에 맞는 종목이 없으면 "후보 없음"이 정상이다.
 //  - 의미 있는 매수: 수량만이 아니라 '그날 거래량 대비 순매수 비율'과 '함께 순매수한 연속 일수'로 본다.
 //  - 네이버 데이터에는 연기금 구분이 없다. 기관 = 연기금 포함 기관 합계 (중복 계산 없음).
@@ -53,27 +53,83 @@ const KrFlow = (() => {
     };
   }
 
+  // ---------- 업종(섹터) ----------
+  // 종목 → 업종 소속은 자주 바뀌지 않으므로 기기에 7일 저장해 다시 쓴다. 업종 등락률은 매번 새로 받는다.
+  const SECTOR_KEY = "krSectorMap";
+  const SECTOR_DAYS = 7;
+
+  async function loadSectors(onNote) {
+    const industries = await Api.getKrIndustries();
+    const saved = store.get(SECTOR_KEY, null);
+    let map = saved?.map;
+    if (!map || Date.now() - saved.at > SECTOR_DAYS * 86400000) {
+      map = {};
+      for (let k = 0; k < industries.length; k++) {
+        onNote?.(`업종 소속 받는 중 ${k + 1} / ${industries.length}`);
+        for (const code of await Api.getKrIndustryCodes(industries[k].no)) map[code] = industries[k].no;
+      }
+      store.set(SECTOR_KEY, { at: Date.now(), map });
+    }
+    return { map, byNo: new Map(industries.map((g) => [g.no, g])) };
+  }
+
+  // 업종별 합산 (조회한 종목만). 5일 외국인+기관 순매수 금액이 큰 순.
+  //  - 금액 = 순매수 수량 × 그날 종가 (대략)
+  //  - 함께 산 종목 = 최근 날짜에 외국인·기관이 모두 순매수한 종목
+  function sectorSummary(stats, sectors) {
+    const agg = new Map();
+    for (const s of stats) {
+      const no = sectors.map[s.code] ?? 0;
+      const a = agg.get(no) ?? { no, n: 0, both: 0, amt1: 0, amt5: 0, members: [] };
+      a.n++;
+      if (s.both) a.both++;
+      a.amt1 += s.amt1;
+      a.amt5 += s.amt5;
+      a.members.push(s);
+      agg.set(no, a);
+    }
+    return [...agg.values()].map((a) => {
+      const g = sectors.byNo.get(a.no);
+      return { ...a, name: g?.name ?? "미분류", changeRate: g?.changeRate ?? null,
+        riseRatio: g && g.total ? g.rise / g.total : null, total: g?.total ?? null,
+        top: a.members.sort((x, y) => y.amt5 - x.amt5).slice(0, 3).map((m) => m.name) };
+    }).sort((x, y) => y.amt5 - x.amt5);
+  }
+
+  // 한 종목의 업종 합산용 값 (조건 통과 여부와 상관없이)
+  function stockStat(s, rows) {
+    const amt = (r) => ((r.foreign ?? 0) + (r.organ ?? 0)) * (r.close ?? 0);
+    const r0 = rows[0];
+    return { code: s.code, name: s.name, amt1: r0 ? amt(r0) : 0,
+      amt5: rows.slice(0, 5).reduce((a, r) => a + amt(r), 0),
+      both: !!r0 && r0.foreign > 0 && r0.organ > 0 };
+  }
+
   // 검색. onProgress(done, total, stock), isCancelled(): true면 중단
-  async function run(cfg, onProgress, isCancelled) {
+  async function run(cfg, onProgress, isCancelled, onNote) {
     const startedAt = new Date();
     const excluded = {};
     const addEx = (why) => { excluded[why] = (excluded[why] ?? 0) + 1; };
+    let sectors = { map: {}, byNo: new Map() }, sectorError = null;
+    try { sectors = await loadSectors(onNote); } catch (e) { sectorError = e.message; }
     let stocks = [], marketStatus = null;
     for (const m of MARKETS) {
       const r = await Api.getKrStocks(m, Math.min(100, Math.max(1, cfg.krTopN)));
       stocks = stocks.concat(r.stocks);
       marketStatus ??= r.marketStatus;
     }
-    const results = [];
+    const results = [], stats = [];
     for (let i = 0; i < stocks.length; i++) {
       if (isCancelled()) return null;
       const s = stocks[i];
       onProgress(i, stocks.length, s);
       try {
         const rows = await Api.getKrTrend(s.code, DAYS);
+        stats.push(stockStat(s, rows));
         const j = judge(rows, cfg);
         if (j.excluded) addEx(j.excluded);
-        if (j.ok) results.push({ ...s, ...j, rows, state: finality(j.date, marketStatus) });
+        const sector = sectors.byNo.get(sectors.map[s.code])?.name ?? "미분류";
+        if (j.ok) results.push({ ...s, ...j, rows, sector, state: finality(j.date, marketStatus) });
       } catch (e) {
         addEx("조회 실패");
       }
@@ -81,7 +137,8 @@ const KrFlow = (() => {
     onProgress(stocks.length, stocks.length, null);
     // 연속 일수가 긴 순, 같으면 최근 날짜 비율 합이 큰 순
     results.sort((a, b) => b.days - a.days || (b.fr + b.or) - (a.fr + a.or));
-    return { mode: "krflow", results, excluded, checked: stocks.length, marketStatus, startedAt, finishedAt: new Date() };
+    return { mode: "krflow", results, excluded, checked: stocks.length, marketStatus, startedAt, finishedAt: new Date(),
+      sectors: sectorSummary(stats, sectors), sectorError };
   }
 
   return { DEFAULTS, run, finality };

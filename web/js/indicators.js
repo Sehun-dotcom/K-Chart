@@ -165,6 +165,65 @@ const Ind = (() => {
     return out;
   }
 
+  // ---------- 매수/매도 후보 (타점) ----------
+  // 이 앱의 기존 규칙을 봉 단위 신호로 옮긴 것. 모두 '후보'이며 매수/매도를 권하는 것이 아니다.
+  // 마감된 봉만 본다 (마지막 봉은 진행 중이라 제외). 같은 봉에 여러 개가 나올 수 있다.
+  //  매수 · 추세 진입: 종가가 MA50 위로 올라섬 + MA50 상승 중(5봉 전보다 높음) + 종가 > VWMA100 + RSI < rsiHigh
+  //  매수 · 과매도 반등: RSI가 rsiLow 아래에 있다가 rsiLow 이상으로 올라섬
+  //  매도 · 추세 이탈: 종가가 MA50 아래로 내려감
+  //  매도 · 과열 꺾임: RSI가 rsiHigh 이상에 있다가 rsiHigh 아래로 내려옴
+  // 잡음 줄이기: MA50을 넘을 때는 직전 stay봉이 모두 반대쪽에 있었어야 하고,
+  //            같은 종류의 후보는 cooldown봉 안에 다시 내지 않는다.
+  // 반환: [{ i, side: "buy" | "sell", kind, name, reason, price }] (시간 순)
+  function signals(bars, { rsiLow = 30, rsiHigh = 70, stay = 3, cooldown = 10 } = {}) {
+    const closes = bars.map((b) => b.close), vols = bars.map((b) => b.volume);
+    const ma = sma(closes, 50), vw = vwma(closes, vols, 100), r = rsi(closes, 14);
+    const raw = [];
+    const out = raw;
+    const f1 = (x) => x.toFixed(1);
+    // 직전 stay봉이 모두 MA50 아래(below=true) 또는 위에 있었는지
+    const stayed = (i, below) => {
+      for (let k = 1; k <= stay; k++) {
+        if (ma[i - k] == null) return false;
+        if (below ? closes[i - k] > ma[i - k] : closes[i - k] < ma[i - k]) return false;
+      }
+      return true;
+    };
+    for (let i = Math.max(5, stay); i <= bars.length - 2; i++) {
+      const c = closes[i];
+      if (ma[i] != null && ma[i - 1] != null) {
+        if (stayed(i, true) && c > ma[i]) {
+          const rising = ma[i - 5] != null && ma[i] > ma[i - 5];
+          if (rising && vw[i] != null && c > vw[i] && r[i] != null && r[i] < rsiHigh) {
+            out.push({ i, side: "buy", kind: "trend", name: "추세 진입", price: c,
+              reason: `종가가 MA50 위로 (MA50 상승 중, 종가 > VWMA100, RSI ${f1(r[i])})`, ma50: ma[i] });
+          }
+        }
+        if (stayed(i, false) && c < ma[i]) {
+          out.push({ i, side: "sell", kind: "trendOut", name: "추세 이탈", price: c,
+            reason: "종가가 MA50 아래로", ma50: ma[i] });
+        }
+      }
+      if (r[i] != null && r[i - 1] != null) {
+        if (r[i - 1] < rsiLow && r[i] >= rsiLow) {
+          out.push({ i, side: "buy", kind: "oversold", name: "과매도 반등", price: c,
+            reason: `RSI ${f1(r[i - 1])} → ${f1(r[i])} (${rsiLow} 위로)` });
+        }
+        if (r[i - 1] >= rsiHigh && r[i] < rsiHigh) {
+          out.push({ i, side: "sell", kind: "overheat", name: "과열 꺾임", price: c,
+            reason: `RSI ${f1(r[i - 1])} → ${f1(r[i])} (${rsiHigh} 아래로)` });
+        }
+      }
+    }
+    // 같은 종류는 cooldown봉 안에 다시 내지 않는다
+    const lastAt = {};
+    return raw.filter((s) => {
+      if (lastAt[s.kind] != null && s.i - lastAt[s.kind] < cooldown) return false;
+      lastAt[s.kind] = s.i;
+      return true;
+    });
+  }
+
   // ---------- 차트 패턴 (11단계) ----------
   // 선은 { ia, pa, ib, pb }: 봉 위치 ia의 가격 pa와 ib의 가격 pb를 잇는 직선.
   const lineAt = (L, i) => L.pa + ((L.pb - L.pa) * (i - L.ia)) / (L.ib - L.ia);
@@ -433,6 +492,6 @@ const Ind = (() => {
     return { type: null, reason: `규칙에 맞는 후보 없음 (가장 최근 후보: ${first.reason})` };
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, lineAt, classifyPattern, chartPattern,
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, lineAt, classifyPattern, chartPattern,
     abcFrom, abc, ELLIOTT_LABELS, elliottFrom, elliott };
 })();

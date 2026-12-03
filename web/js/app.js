@@ -41,6 +41,7 @@ const state = {
   lines: new Set(store.get("lines", PRESETS[0].lines)), // 처음 켜면 '기본' 프리셋 (선 2개)
   panelOpen: store.get("panelOpen", true),
   showZones: store.get("showZones", false), // 매물대 (기본 꺼짐)
+  showSignals: store.get("showSignals", false), // 매수/매도 후보 화살표 (기본 꺼짐)
   tool: null,                                    // 켜진 분석 도구 (한 번에 하나, 켤 때마다 기본 꺼짐)
   toolHideMA: store.get("toolHideMA", true),     // 도구가 켜져 있는 동안 이동평균선 숨기기
   swingN: store.get("swingN", 5),                // 스윙 판정 좌우 봉 수
@@ -184,6 +185,7 @@ function renderZones() {
     : { above: null, below: null };
   zoneBand.set(state.zoneResult);
   renderZoneText();
+  renderSignals();
   renderSummary(); // 봉이 바뀔 때마다 여기를 지나므로 요약도 함께 고친다
   if (typeof Tools !== "undefined") Tools.refresh(); // 분석 도구 (tools.js)
 }
@@ -430,6 +432,46 @@ function renderSummary() {
   rows.push(`<small class="note">${UNIT_NAMES[state.unit]}봉 · 진행 중인 봉 포함 (거래량 제외)</small>`);
   el.innerHTML = rows.join("");
 }
+
+// ---------- 매수/매도 후보 (타점) ----------
+// 판정은 Ind.signals (indicators.js). 차트에는 글자 없이 작은 화살표만, 최근 SIG_SHOW개만 그린다.
+// 이유·가격·그 뒤 움직임은 오른쪽 패널에 글로. 모두 '후보'이며 매수/매도를 권하는 것이 아니다.
+const SIG_SHOW = 6;
+const SIG_COLOR = { buy: "#0e7c86", sell: "#b07800" };
+const sigMarkers = LightweightCharts.createSeriesMarkers(candles, []);
+
+function renderSignals() {
+  const el = $("sig-text");
+  $("sig-on").checked = state.showSignals;
+  const bars = state.bars;
+  if (!state.showSignals || bars.length < 110) {
+    sigMarkers.setMarkers([]);
+    el.innerHTML = state.showSignals ? `<small class="note">봉이 부족합니다</small>` : "";
+    return;
+  }
+  const recent = Ind.signals(bars).slice(-SIG_SHOW);
+  sigMarkers.setMarkers(recent.map((s) => ({
+    time: bars[s.i].time, position: s.side === "buy" ? "belowBar" : "aboveBar",
+    shape: s.side === "buy" ? "arrowUp" : "arrowDown", color: SIG_COLOR[s.side], size: 0.8,
+  })));
+  const price = bars.at(-1).close, last = bars.length - 1;
+  const fmtT = (t) => {
+    const d = new Date(t * 1000);
+    const md = `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+    return state.unit === "1d" ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  };
+  el.innerHTML = (recent.length ? recent.slice().reverse().map((s) => `<div>
+      <b style="color:${SIG_COLOR[s.side]}">${s.side === "buy" ? "▲ 매수" : "▼ 매도"} 후보 · ${s.name}</b>
+      <small>${fmtT(bars[s.i].time)} (${last - s.i}봉 전) · 종가 ${fmtPrice(s.price)} → 지금 ${fmtPct(price / s.price - 1)}</small>
+      <small>${s.reason}${s.ma50 != null ? ` · MA50 ${fmtPrice(s.ma50)}` : ""}</small></div>`).join("") : `<div><small>최근 ${bars.length}봉 안에 후보 없음</small></div>`)
+    + `<small class="note">마감된 봉 기준. 기존 규칙(상승 정렬·과매도·추격 방지)을 신호로 옮긴 '후보'이며 매수/매도 권유가 아닙니다.</small>`;
+}
+
+$("sig-on").addEventListener("change", (e) => {
+  state.showSignals = e.target.checked;
+  store.set("showSignals", state.showSignals);
+  renderSignals();
+});
 
 $("zone-on").addEventListener("change", (e) => {
   state.showZones = e.target.checked;

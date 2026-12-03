@@ -132,6 +132,18 @@ async def kr_stocks(market: str = Query(..., pattern=r"^(KOSPI|KOSDAQ)$"),
     return await naver_get(f"stocks/marketValue/{market}", {"page": page, "pageSize": size})
 
 
+@app.get("/api/kr/industries")
+async def kr_industries():
+    """업종(섹터) 목록: 번호, 이름, 등락률, 상승·하락 종목 수."""
+    return await naver_get("stocks/industry", {"page": 1, "pageSize": 100})
+
+
+@app.get("/api/kr/industry")
+async def kr_industry(no: int = Query(..., ge=1, le=9999), page: int = Query(1, ge=1, le=20)):
+    """업종에 속한 종목 목록 (100개씩)."""
+    return await naver_get(f"stocks/industry/{no}", {"page": page, "pageSize": 100})
+
+
 @app.get("/api/kr/trend")
 async def kr_trend(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$"), size: int = Query(20, ge=1, le=60)):
     """종목의 날짜별 외국인·기관·개인 순매수 수량 (최신 날짜가 먼저)."""

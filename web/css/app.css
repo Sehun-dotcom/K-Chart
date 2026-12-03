@@ -74,6 +74,10 @@ body.panel-closed #panel { display: none; }
 #zone-text b { font-weight: 700; margin-right: 4px; }
 #zone-text small { color: var(--text-dim); margin-left: 4px; }
 #zone-text .note { display: block; margin: 4px 0 0; }
+#sig-text { margin-top: 6px; font-size: 12px; line-height: 1.5; }
+#sig-text > div { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
+#sig-text small { display: block; color: var(--text-dim); }
+#sig-text .note { margin-top: 4px; font-size: 11px; }
 
 /* 차트 / 추천 탭 */
 #tabs { display: flex; gap: 2px; margin-right: 6px; }
@@ -114,6 +118,9 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 .perf-sum th:first-child, .perf-sum td:first-child { text-align: left; }
 .perf-sum thead tr:first-child th { text-align: center; border-bottom: 0; }
 .perf-list td.dim { color: var(--text-dim); font-size: 11px; }
+#reco h4.kr-h { margin: 16px 0 2px; font-size: 13px; }
+.reco-table tbody tr.nohover { cursor: default; }
+.reco-table tbody tr.nohover:hover { background: none; }
 .reco-table tr.kr-detail > td { background: var(--bg-soft); cursor: default; }
 .reco-table tr.kr-detail .reco-table { margin: 0; background: var(--bg); }
 .reco-table tr.kr-detail .reco-table tbody tr { cursor: default; }

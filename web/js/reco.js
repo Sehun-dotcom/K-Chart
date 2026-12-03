@@ -24,7 +24,7 @@ const MODE_DESC = {
   oversold: "마감된 4시간봉 RSI가 정해진 구간(기본 25~30) 안에 있는 코인. RSI가 낮은 순서.",
   pattern: "1시간·4시간·일봉에서 가장 최근 패턴(삼각형·웨지·플래그·박스)이 잡힌 코인. "
     + "최근 3봉 안 돌파 → 진행 중(꼭짓점 가까운 순) → 그보다 앞서 돌파 순서. 스윙 판정 봉 수는 차트의 분석 도구 설정을 따릅니다.",
-  krflow: "국내주식: 외국인과 기관이 함께 순매수하는 종목 (코스피·코스닥 시가총액 상위, ETF 제외). "
+  krflow: "국내주식: 주도 섹터 후보(업종별 외국인+기관 순매수 합)와 외국인·기관이 함께 순매수하는 종목 (코스피·코스닥 시가총액 상위, ETF 제외). "
     + "순매수 수량이 그날 거래량에서 차지하는 비율과 함께 산 연속 일수로 봅니다. 연속 일수가 긴 순서. "
     + "데이터: 네이버 금융 (연기금 구분 없음, 기관 = 연기금 포함 합계).",
 };
@@ -81,6 +81,12 @@ function renderReco() {
   const head = `<p class="dim">기준 ${fmtTime(r.finishedAt)} (시작 ${fmtTime(r.startedAt)}) · 조회 ${r.checked}개
     ${ex ? ` · 제외: ${ex}` : ""}</p>`;
 
+  if (r.mode === "krflow") {
+    $("reco-result").innerHTML = head + sectorTable(r) + (r.results.length ? krTable(r.results)
+      : `<p class="none">후보 없음</p><p class="dim">조건에 맞는 종목이 없습니다. 정상적인 결과입니다.</p>`);
+    return;
+  }
+
   if (!r.results.length) {
     $("reco-result").innerHTML = head + `<p class="none">후보 없음</p>
       <p class="dim">조건에 맞는 코인이 없습니다. 정상적인 결과입니다.</p>`;
@@ -88,7 +94,6 @@ function renderReco() {
   }
 
   if (r.mode === "pattern") { $("reco-result").innerHTML = head + patternTable(r.results); return; }
-  if (r.mode === "krflow") { $("reco-result").innerHTML = head + krTable(r.results); return; }
 
   const rows = r.results.map((c, i) => `<tr data-market="${c.market}">
       <td class="rank">${i + 1}</td>
@@ -141,11 +146,33 @@ const krPct = (r) => (r == null ? "-" : `${(r * 100).toFixed(1)}%`);
 const krEok = (won) => `${won > 0 ? "+" : ""}${(won / 1e8).toLocaleString("ko-KR", { maximumFractionDigits: 0 })}억`;
 const krDate = (d) => `${Number(d.slice(4, 6))}/${Number(d.slice(6, 8))}`;
 
+// 주도 섹터 후보: 조회한 종목을 업종별로 묶어 5일 외국인+기관 순매수 금액이 큰 순서 (상위 5개)
+function sectorTable(r) {
+  if (r.sectorError) return `<p class="dim">업종 정보를 받지 못했습니다: ${esc(r.sectorError)}</p>`;
+  const list = (r.sectors ?? []).filter((s) => s.amt5 > 0).slice(0, 5);
+  if (!list.length) return `<h4 class="kr-h">주도 섹터 후보</h4><p class="dim">외국인+기관 5일 순매수가 플러스인 업종이 없습니다.</p>`;
+  const rows = list.map((s, i) => `<tr class="nohover">
+      <td class="rank">${i + 1}</td>
+      <td><b>${esc(s.name)}</b><small>${esc(s.top.join(", "))}</small></td>
+      <td class="num"><b>${krEok(s.amt5)}</b><small>최근 하루 ${krEok(s.amt1)}</small></td>
+      <td class="num">${s.both} / ${s.n}<small>조회 종목 중</small></td>
+      <td class="num">${s.changeRate == null ? "-" : `<span class="${s.changeRate > 0 ? "up" : s.changeRate < 0 ? "down" : ""}">${fmtPct(s.changeRate)}</span>`}
+        <small>${s.riseRatio == null ? "" : `상승 ${(s.riseRatio * 100).toFixed(0)}% (${s.total}종목)`}</small></td>
+    </tr>`).join("");
+  return `<h4 class="kr-h">주도 섹터 후보</h4>
+    <table class="reco-table sector-table">
+    <thead><tr><th></th><th>업종 / 주요 종목</th><th>외+기 순매수 (5일)</th><th>함께 산 종목</th><th>업종 등락률 (오늘)</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="dim">조회한 시가총액 상위 종목만 합산합니다 (업종 전체가 아님). 금액은 순매수 수량 × 종가로 낸 대략값.
+      업종 등락률과 상승 비율은 업종 전체 종목 기준 (네이버).</p>
+    <h4 class="kr-h">외국인·기관 동시 순매수 후보</h4>`;
+}
+
 function krTable(results) {
   const rows = results.map((c, i) => {
     const main = `<tr data-kr="${c.code}">
       <td class="rank">${i + 1}</td>
-      <td><b>${esc(c.name)}</b><small>${c.code} · ${c.market === "KOSPI" ? "코스피" : "코스닥"}</small></td>
+      <td><b>${esc(c.name)}</b><small>${c.code} · ${c.market === "KOSPI" ? "코스피" : "코스닥"} · ${esc(c.sector ?? "")}</small></td>
       <td class="num">${c.price?.toLocaleString("ko-KR") ?? "-"}<small class="${c.changeRate > 0 ? "up" : c.changeRate < 0 ? "down" : ""}">${fmtPct(c.changeRate)}</small></td>
       <td class="num score">${c.days}일</td>
       <td class="num">${krPct(c.fr)}<small>${krNum(c.rows[0].foreign)}주</small></td>
@@ -290,7 +317,8 @@ $("reco-run").addEventListener("click", async () => {
     };
     const cancelled = () => reco.running !== token;
     const result = mode === "krflow"
-      ? await KrFlow.run({ ...reco.cfg }, progress, cancelled)
+      ? await KrFlow.run({ ...reco.cfg }, progress, cancelled,
+          (note) => { if (reco.running === token) $("reco-progress").textContent = note; })
       : await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets, progress, cancelled);
     if (result) {
       reco.last[mode] = result;

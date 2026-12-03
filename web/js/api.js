@@ -42,7 +42,7 @@ const Api = (() => {
     } else if (path === "tickers") {
       upPath = "ticker";
       upParams = { markets: params.markets };
-    } else if (path === "kr/stocks" || path === "kr/trend") {
+    } else if (path.startsWith("kr/")) {
       return naverNative(path, params);
     } else throw new Error(`알 수 없는 요청: ${path}`);
     const job = queue.then(() => upbitNative(upPath, upParams)).then(filter);
@@ -74,11 +74,14 @@ const Api = (() => {
   // 폰: 네이버 금융 모바일도 네이티브 HTTP로 직접 (PC 서버의 /api/kr/... 와 같은 결과)
   let naverQueue = Promise.resolve();
   function naverNative(path, params) {
-    const url = path === "kr/stocks"
-      ? `https://m.stock.naver.com/api/stocks/marketValue/${params.market}`
-      : `https://m.stock.naver.com/api/stock/${params.code}/trend`;
-    const q = path === "kr/stocks" ? { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }
-      : { pageSize: String(params.size ?? 20) };
+    const N = "https://m.stock.naver.com/api";
+    const [url, q] = {
+      "kr/stocks": () => [`${N}/stocks/marketValue/${params.market}`, { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }],
+      "kr/trend": () => [`${N}/stock/${params.code}/trend`, { pageSize: String(params.size ?? 20) }],
+      "kr/industries": () => [`${N}/stocks/industry`, { page: "1", pageSize: "100" }],
+      "kr/industry": () => [`${N}/stocks/industry/${params.no}`, { page: String(params.page ?? 1), pageSize: "100" }],
+    }[path]?.() ?? [];
+    if (!url) throw new Error(`알 수 없는 요청: ${path}`);
     const job = naverQueue.then(async () => {
       const http = window.Capacitor.Plugins.CapacitorHttp;
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -195,9 +198,28 @@ const Api = (() => {
     }));
   }
 
+  // 업종(섹터) 목록: [{ no, name, changeRate(0.0138=+1.38%), rise, fall, total }]
+  async function getKrIndustries() {
+    const j = await get("kr/industries");
+    return (j.groups ?? []).map((g) => ({ no: g.no, name: g.name, changeRate: num(g.changeRate) / 100,
+      rise: g.riseCount, fall: g.fallCount, total: g.totalCount }));
+  }
+
+  // 업종에 속한 종목 코드 전부 (100개씩 나눠 받음)
+  async function getKrIndustryCodes(no) {
+    const codes = [];
+    for (let page = 1; page <= 20; page++) {
+      const j = await get("kr/industry", { no: String(no), page: String(page) });
+      const s = j.stocks ?? [];
+      codes.push(...s.map((x) => x.itemCode));
+      if (s.length < 100 || codes.length >= (j.totalCount ?? 0)) break;
+    }
+    return codes;
+  }
+
   // 차트용 time(한국 시간을 UTC처럼 넣은 초)을 실제 시각(ms)으로
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes };
 })();
