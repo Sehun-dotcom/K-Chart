@@ -11,6 +11,7 @@ const TOOL_DEFS = [
   { id: "abc", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
   { id: "elliott", name: "엘리어트 파동", desc: "기본 규칙 3개를 지키는 가장 최근 1-5파와 뒤따르는 A-B-C" },
   { id: "fib", name: "피보나치 되돌림", desc: "가장 최근 스윙 고점↔저점 구간의 38.2 / 50 / 61.8% 되돌림 가격 (두 점을 눌러 직접 찍기 가능)" },
+  { id: "rr", name: "손익비", desc: "진입·손절·목표 세 가격을 눌러 위험 %, 기대 %, 손익비, 그 뒤 어느 쪽에 먼저 닿았는지", plain: true },
   { id: "ruler", name: "자 (몇 % 움직였나)", desc: "가격 칸을 두 번 눌러 두 점 사이 변화율·가격 차이·봉 수·시간을 잰다", plain: true },
 ];
 
@@ -27,7 +28,9 @@ const Tools = (() => {
   let drag = null;           // 끄는 중: { lineId, end }
   let measuring = null;      // 자: 첫 점을 누른 뒤 { a: {t,p}, hover?: {t,p} }
   let downAt = null;         // 누른 위치 (차트를 끌어 움직인 것은 클릭으로 보지 않기 위해)
-  let dragged = false;       // 방금 점을 끌었음 (그 뒤 클릭은 무시)
+  let dragged = false;
+  let rrDraft = null;        // 손익비: 찍는 중 { entry, stop?, hover? }
+  const RR_FEE = 0.001;      // 왕복 수수료 (업비트 0.05% × 2)       // 방금 점을 끌었음 (그 뒤 클릭은 무시)
 
   const key = () => `${state.market}|${state.unit}`;
   const ts = () => chart.timeScale();
@@ -53,6 +56,7 @@ const Tools = (() => {
     if (state.tool === "elliott" && state.bars.length >= 10) return computeElliott();
     if (state.tool === "ruler") return computeRuler();
     if (state.tool === "fib") return computeFib();
+    if (state.tool === "rr") return computeRR();
     if (state.tool !== "trend" || state.bars.length < 10) return;
 
     const bars = state.bars;
@@ -248,6 +252,20 @@ const Tools = (() => {
     }
   }
 
+  // 손익비: 진입 → 손절 → 목표 순서로 찍는다. 찍는 중에는 마우스 위치가 다음 가격.
+  function computeRR() {
+    const d = rrDraft;
+    const saved = (overrides.get(key()) ?? {}).rr;
+    const r = d ? { entry: d.entry, stop: d.stop ?? d.hover ?? null, target: d.stop ? d.hover ?? null : null, live: true,
+      step: d.stop ? "target" : "stop" } : saved;
+    if (!r?.entry) return;
+    model.rr = r;
+    if (r.live || !r.stop || !r.target) return;
+    for (const id of ["target", "entry", "stop"]) { // 세 가격 모두 끌어서 고칠 수 있다
+      model.handles.push({ id, label: "", color: COLORS.manual, t: id === "entry" ? r.entry.t : r.entry.t, p: r[id].p });
+    }
+  }
+
   // ---------- 그리기 (프리미티브) ----------
   const prim = {
     requestUpdate: null,
@@ -334,7 +352,7 @@ const Tools = (() => {
     ctx.lineWidth = 1.5;
     ctx.globalAlpha = 1;
     // ABC, 엘리어트: 점을 차례로 잇는 선과 글자 (구간 색 = 끝 점의 색)
-    if (model.handles.length >= 2) {
+    if (model.handles.length >= 2 && state.tool !== "rr") {
       const cs = model.handles.map((h) => { const i = at(h); return i == null ? null : xy(i, h.p); });
       if (cs.every(Boolean)) {
         ctx.setLineDash([]);
@@ -353,6 +371,7 @@ const Tools = (() => {
       }
     }
     if (model.ruler) drawRuler(ctx);
+    if (model.rr) drawRR(ctx);
     for (const p of model.points) {
       const i = at(p);
       const c = i == null ? null : xy(i, p.p);
@@ -413,6 +432,39 @@ const Tools = (() => {
     ctx.globalAlpha = 1;
   }
 
+  // 손익비: 진입가에서 목표까지 옅은 녹색, 손절까지 옅은 빨강 상자. 숫자는 패널에.
+  function drawRR(ctx) {
+    const { entry, stop, target } = model.rr;
+    const ie = at(entry);
+    if (ie == null) return;
+    const last = state.bars.length - 1;
+    const x1 = ts().logicalToCoordinate(ie), x2 = ts().logicalToCoordinate(Math.max(ie + 15, last + 3));
+    const ye = candles.priceToCoordinate(entry.p);
+    if (x1 == null || x2 == null || ye == null) return;
+    ctx.setLineDash([]);
+    for (const [q, color] of [[target, COLORS.target], [stop, COLORS.resistance]]) {
+      const y = q ? candles.priceToCoordinate(q.p) : null;
+      if (y == null) continue;
+      ctx.globalAlpha = 0.1;
+      ctx.fillStyle = color;
+      ctx.fillRect(x1, Math.min(ye, y), x2 - x1, Math.abs(y - ye));
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = COLORS.manual;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x1, ye); ctx.lineTo(x2, ye); ctx.stroke();
+    for (const q of [entry, stop, target]) { // 끌 수 있는 점 (왼쪽 끝)
+      const y = q ? candles.priceToCoordinate(q.p) : null;
+      if (y == null) continue;
+      ctx.beginPath(); ctx.arc(x1, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff"; ctx.fill(); ctx.strokeStyle = COLORS.manual; ctx.stroke();
+    }
+  }
+
   candles.attachPrimitive(prim);
   const redraw = () => prim.requestUpdate?.();
 
@@ -431,6 +483,8 @@ const Tools = (() => {
       + `<label class="tg"><input type="checkbox" id="tool-hide-ma" ${state.toolHideMA ? "checked" : ""}>
           도구 켜면 이동평균선 숨기기</label>`
       + (state.tool === "ruler" ? `<div class="tool-btns"><button id="ruler-clear">지우기</button></div>`
+        : state.tool === "rr" ? `<div class="tool-btns"><button id="rr-now" title="진입가 = 지금 가격, 이어서 손절·목표를 누름">현재가에서 시작</button>
+          <button id="rr-clear">지우기</button></div>`
         : state.tool ? `<label class="tg">스윙 판정 좌우 <input type="number" id="swing-n" min="2" max="20"
           value="${state.swingN}"> 봉</label>
         <div class="tool-btns">
@@ -465,6 +519,7 @@ const Tools = (() => {
     if (state.tool === "elliott") { el.innerHTML = elliottText(); return; }
     if (state.tool === "ruler") { el.innerHTML = rulerText(); return; }
     if (state.tool === "fib") { el.innerHTML = fibText(); return; }
+    if (state.tool === "rr") { el.innerHTML = rrText(); return; }
     if (state.tool !== "trend" || !model.info) { el.innerHTML = ""; return; }
     const { support, resistance, unconfirmed } = model.info;
     const unc = unconfirmed.map((s) => `<small>${s.type === "H" ? "고점" : "저점"} 후보 ${fmtBarTime(state.bars[s.i].time)}
@@ -650,6 +705,55 @@ const Tools = (() => {
       <div><b>지금</b><small>${nowText}</small></div>${note}`;
   }
 
+  function rrText() {
+    const hint = `<small class="note">가격 칸을 차례로 누릅니다: 진입 → 손절 → 목표. [현재가에서 시작]은 진입가를 지금 가격으로 둡니다.
+      세 점(상자 왼쪽 원)을 끌어 고칠 수 있고, 다시 누르면 새로 찍습니다 (Esc 취소). 매수/매도 신호가 아닙니다.</small>`;
+    const r = model.rr;
+    if (!r) return `<p class="hint">가격 칸에서 진입 가격을 누르세요</p>${hint}`;
+    const bars = state.bars, last = bars.length - 1, price = bars[last].close;
+    const ie = at(r.entry);
+    if (ie == null) return `<div><b>진입 점이 불러온 봉 범위 밖</b></div>${hint}`;
+    const e = r.entry.p;
+    const head = `<div><b>진입</b> ${fmtPrice(e)}<small>${fmtBarTime(bars[ie].time)} 봉</small></div>`;
+    if (!r.stop) return head + `<p class="hint">손절 가격을 누르세요</p>${hint}`;
+    const s = r.stop.p;
+    const stopLine = `<div><b class="up">손절</b> ${fmtPrice(s)} <small>위험 ${fmtPct(Math.abs(s / e - 1) * -1)}</small></div>`;
+    if (!r.target) return head + stopLine + `<p class="hint">목표 가격을 누르세요</p>${hint}`;
+    const t = r.target.p;
+    const long = t > e;
+    if ((long && s >= e) || (!long && s <= e)) {
+      return head + stopLine + `<div><b>손절과 목표가 진입가 같은 쪽입니다</b><small>매수라면 손절은 아래, 목표는 위</small></div>${hint}`;
+    }
+    const risk = Math.abs(s / e - 1), reward = Math.abs(t / e - 1);
+    const rr = reward / risk;
+    const nRisk = risk + RR_FEE, nReward = reward - RR_FEE, nrr = nReward / nRisk;
+    const be = nRisk / (nRisk + nReward); // 본전이 되는 맞는 비율
+    // 진입 가격에 실제로 닿은 봉(체결)을 찾고, 그 다음 마감 봉부터 어느 쪽에 먼저 닿았나
+    let fill = null;
+    for (let i = ie; i < last; i++) if (bars[i].low <= e && e <= bars[i].high) { fill = i; break; }
+    let outcome = fill == null ? "진입 가격에 아직 안 닿음 (마감 봉 기준)" : "아직 둘 다 안 닿음";
+    const filled = fill != null && fill > ie ? `<small>진입 가격에 ${fill - ie}봉 뒤 닿음 (${fmtBarTime(bars[fill].time)})</small>` : "";
+    for (let i = (fill ?? last) + 1; i < last; i++) {
+      const hitT = long ? bars[i].high >= t : bars[i].low <= t;
+      const hitS = long ? bars[i].low <= s : bars[i].high >= s;
+      if (hitT && hitS) { outcome = `같은 봉에서 둘 다 닿음 (순서 모름) · ${fmtBarTime(bars[i].time)}`; break; }
+      if (hitT) { outcome = `<b class="good">목표 먼저 도달</b> · 진입 ${i - fill}봉 뒤 (${fmtBarTime(bars[i].time)})`; break; }
+      if (hitS) { outcome = `<b class="up">손절 먼저 도달</b> · 진입 ${i - fill}봉 뒤 (${fmtBarTime(bars[i].time)})`; break; }
+    }
+    const pnl = (long ? price / e - 1 : e / price - 1);
+    return `<div><b style="font-size:16px">1 : ${rr.toFixed(2)}</b> <small>${long ? "매수 쪽 (오르면 이익)" : "하락 쪽 (내리면 이익 · 업비트는 현물만)"}</small>
+        <small>수수료 왕복 ${(RR_FEE * 100).toFixed(1)}% 반영하면 1 : ${nrr > 0 ? nrr.toFixed(2) : "0 (이익 없음)"}</small>
+        ${r.live ? `<small class="dim">찍는 중 · 누르면 고정</small>` : ""}</div>
+      ${head}
+      <div><b class="good">목표</b> ${fmtPrice(t)} <small>기대 ${fmtPct(reward)} (${fmtPrice(Math.abs(t - e))})</small></div>
+      <div><b class="up">손절</b> ${fmtPrice(s)} <small>위험 ${fmtPct(-risk)} (${fmtPrice(Math.abs(s - e))})</small></div>
+      <div><b>본전 승률</b> ${nrr > 0 ? `${(be * 100).toFixed(0)}%` : "-"}
+        <small>이 손익비로 여러 번 하면, 맞는 비율이 이보다 높아야 이익 (수수료 포함)</small></div>
+      <div><b>그 뒤</b>${filled}<small>${ie >= last ? "진입 봉이 진행 중인 봉 (아직 결과 없음)" : outcome}</small>
+        <small>지금 ${fmtPrice(price)} · 진입 대비 ${fmtPct(pnl)}</small>
+        <small class="dim">마감 봉 고가/저가 기준. 진입이 닿은 봉 안에서의 순서는 모르므로 그 다음 봉부터 봅니다</small></div>${r.live ? "" : hint}`;
+  }
+
   function refresh() {
     compute();
     redraw();
@@ -660,6 +764,7 @@ const Tools = (() => {
     state.tool = id; // 한 번에 하나만: 다른 도구를 켜면 이전 것은 꺼진다
     drawing = null;
     measuring = null;
+    rrDraft = null;
     renderLines();   // 이동평균선 숨기기/보이기
     renderControls();
     refresh();
@@ -690,6 +795,11 @@ const Tools = (() => {
     if (t.id === "tool-reset") { overrides.delete(key()); refresh(); }
     if (t.id === "tool-clear") { saveManual([]); refresh(); }
     if (t.id === "ruler-clear") { clearRuler(); }
+    if (t.id === "rr-clear") { clearRR(); }
+    if (t.id === "rr-now") {
+      const last = state.bars.at(-1);
+      if (last) { rrDraft = { entry: { t: last.time, p: last.close } }; refresh(); }
+    }
     if (t.dataset.del) { saveManual(loadManual().filter((m) => String(m.id) !== t.dataset.del)); refresh(); }
   });
 
@@ -709,6 +819,30 @@ const Tools = (() => {
 
   // 클릭은 브라우저에서 직접 받는다. (차트 라이브러리는 두 번째 점을 빨리 누르면
   // 더블클릭으로 보고 클릭을 버리기 때문)
+  function clearRR() {
+    rrDraft = null;
+    const ov = overrides.get(key());
+    if (ov) delete ov.rr;
+    refresh();
+  }
+
+  // 손익비: 진입 → 손절 → 목표. 다 찍은 뒤 다시 누르면 새로 진입부터.
+  function rrClick(e) {
+    const { x, y } = localXY(e);
+    if (dragged) { dragged = false; return; }
+    if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
+    if (x < 0 || x > chart.timeScale().width() || !inPricePane(y)) return;
+    const pt = pointFrom(x, y);
+    if (!pt) return;
+    if (!rrDraft) { rrDraft = { entry: pt }; refresh(); return; }
+    if (!rrDraft.stop) { rrDraft.stop = { t: rrDraft.entry.t, p: pt.p }; refresh(); return; }
+    const ov = overrides.get(key()) ?? {};
+    ov.rr = { entry: rrDraft.entry, stop: rrDraft.stop, target: { t: rrDraft.entry.t, p: pt.p } };
+    overrides.set(key(), ov);
+    rrDraft = null;
+    refresh();
+  }
+
   function clearRuler() {
     measuring = null;
     const ov = overrides.get(key());
@@ -718,6 +852,7 @@ const Tools = (() => {
 
   chartEl.addEventListener("click", (e) => {
     if (MEASURE_TOOLS.includes(state.tool) && !drawing) return rulerClick(e);
+    if (state.tool === "rr" && !drawing) return rrClick(e);
     if (!drawing) return;
     const { x, y } = localXY(e);
     if (x < 0 || x > chart.timeScale().width() || !inPricePane(y)) return;
@@ -749,6 +884,12 @@ const Tools = (() => {
   }
 
   chart.subscribeCrosshairMove((param) => {
+    if (rrDraft && state.tool === "rr") {
+      const pt = param.point && inPricePane(param.point.y) ? pointFrom(param.point.x, param.point.y) : null;
+      rrDraft.hover = pt && { t: rrDraft.entry.t, p: pt.p };
+      refresh();
+      return;
+    }
     if (measuring && MEASURE_TOOLS.includes(state.tool)) {
       measuring.hover = param.point && inPricePane(param.point.y) ? pointFrom(param.point.x, param.point.y) : null;
       refresh();
@@ -762,6 +903,7 @@ const Tools = (() => {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && drawing) { drawing = null; renderControls(); redraw(); }
     else if (e.key === "Escape" && measuring) { measuring = null; refresh(); }
+    else if (e.key === "Escape" && rrDraft) { rrDraft = null; refresh(); }
     else if (e.key === "Escape" && state.tool === "ruler") clearRuler();
   });
 
@@ -796,7 +938,7 @@ const Tools = (() => {
   chartEl.addEventListener("pointerdown", (e) => {
     downAt = { x: e.clientX, y: e.clientY };
     dragged = false;
-    if (!state.tool || drawing || measuring || e.button !== 0) return;
+    if (!state.tool || drawing || measuring || rrDraft || e.button !== 0) return;
     const { x, y } = localXY(e);
     const hit = hitAnchor(x, y);
     if (!hit) return;
