@@ -126,6 +126,9 @@ function renderLines() {
   }
 }
 
+// RSI 눈금이 0~100에서 벗어나지 않도록 위아래 여백을 줄인다
+rsiLine.priceScale().applyOptions({ scaleMargins: { top: 0.05, bottom: 0.05 } });
+
 // 가격 칸 약 70%, 거래량 15%, RSI 15%
 const panes = chart.panes();
 panes[0].setStretchFactor(70);
