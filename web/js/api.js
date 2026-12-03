@@ -35,6 +35,13 @@ const Api = (() => {
     return page.map(toBar).sort((a, b) => a.time - b.time);
   }
 
+  // 특정 시각(toMs, 실제 시각 ms) 이전의 count개(200 이하). 결과는 오래된 것 -> 최신 순.
+  async function getCandlesBefore(market, unit, count, toMs) {
+    const to = new Date(toMs).toISOString().slice(0, 19) + "Z";
+    const page = await get("candles", { market, unit, count: String(count), to });
+    return page.map(toBar).sort((a, b) => a.time - b.time);
+  }
+
   // total개를 200개씩 나눠 받아 이어 붙인다. 결과는 오래된 것 -> 최신 순.
   async function getCandles(market, unit, total = 600) {
     const byTime = new Map();
@@ -66,5 +73,8 @@ const Api = (() => {
     };
   }
 
-  return { getMarkets, getTickers, getCandles, getRecentCandles };
+  // 차트용 time(한국 시간을 UTC처럼 넣은 초)을 실제 시각(ms)으로
+  const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
+
+  return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs };
 })();

@@ -46,6 +46,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 function renderReco() {
   for (const b of document.querySelectorAll("#reco-modes button")) b.classList.toggle("on", b.dataset.mode === reco.mode);
+  document.body.classList.toggle("reco-perf", reco.mode === "perf");
+  if (reco.mode === "perf") { renderPerf(); return; }
   $("reco-desc").textContent = MODE_DESC[reco.mode];
   $("reco-run").textContent = reco.running ? "검색 중지" : "검색 시작";
   renderForm();
@@ -87,6 +89,75 @@ function renderReco() {
     <tbody>${rows}</tbody></table>
     <p class="dim">후보는 상승을 보장하지 않습니다. 줄을 누르면 차트로 이동합니다.</p>`;
 }
+
+// ---------- 성과 기록 ----------
+const MODE_NAME = { rising: "상승 정렬", oversold: "과매도 반등" };
+const pctCell = (v) => (v == null ? "-" : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${fmtPct(v)}</span>`);
+const fmtDateTime = (ms) => {
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${d.toTimeString().slice(0, 5)}`;
+};
+
+function renderPerf() {
+  $("reco-desc").textContent = "추천될 때마다 저장하고, 4시간·24시간 뒤 결과를 같은 구간 비트코인과 비교합니다. "
+    + "결과는 앱이 열려 있을 때 채워집니다 (5분마다 확인).";
+  $("reco-btc").innerHTML = "";
+  const list = Perf.load();
+  if (!list.length) {
+    $("reco-result").innerHTML = `<p class="none">기록 없음</p><p class="dim">추천 검색에서 후보가 나오면 자동으로 저장됩니다.</p>`;
+    return;
+  }
+
+  const sum = Perf.summary(list);
+  const sumRow = (mode) => {
+    const s = sum[mode];
+    const cells = (k) => {
+      const x = s[k];
+      return `<td class="num">${x.n}</td><td class="num">${pctCell(x.avgRet)}</td>
+        <td class="num">${x.winRate == null ? "-" : `${(x.winRate * 100).toFixed(0)}%`}</td>
+        <td class="num">${pctCell(x.avgVsBtc)}</td>
+        <td class="num">${pctCell(x.avgMaxUp)} / ${pctCell(x.avgMaxDown)}</td>`;
+    };
+    return `<tr><td><b>${MODE_NAME[mode]}</b><small>기록 ${s.count}개</small></td>${cells("r4")}${cells("r24")}</tr>`;
+  };
+  const summaryTable = `<table class="reco-table perf-sum">
+    <thead><tr><th rowspan="2"></th><th colspan="5">4시간 뒤</th><th colspan="5">24시간 뒤</th></tr>
+    <tr>${"<th>결과</th><th>평균 수익</th><th>플러스 비율</th><th>BTC 대비</th><th>평균 최대↑/↓</th>".repeat(2)}</tr></thead>
+    <tbody>${sumRow("rising")}${sumRow("oversold")}</tbody></table>`;
+
+  const now = Date.now();
+  const res = (rec, k, hours) => {
+    const x = rec[k];
+    if (!x) {
+      const at = rec.t + hours * 3600 * 1000;
+      return `<td class="num dim" colspan="2">${now < at ? `${fmtDateTime(at)} 이후` : "계산 대기"}</td>`;
+    }
+    return `<td class="num">${pctCell(x.ret)}<small>BTC ${pctCell(x.btc)}</small></td>
+      <td class="num">${pctCell(x.maxUp)}<small>${pctCell(x.maxDown)}</small></td>`;
+  };
+  const rows = list.slice().reverse().slice(0, 300).map((r) => `<tr data-market="${r.market}" data-mode="${r.mode}">
+      <td class="num">${fmtDateTime(r.t)}</td>
+      <td>${MODE_NAME[r.mode]}</td>
+      <td><b>${esc(r.name)}</b><small>${r.market.slice(4)}</small></td>
+      <td class="num">${r.mode === "rising" ? r.score : "-"}</td>
+      <td class="num">${fmtPrice(r.price)}</td>
+      ${res(r, "r4", 4)}${res(r, "r24", 24)}
+    </tr>`).join("");
+
+  $("reco-result").innerHTML = summaryTable + `<p class="dim">BTC 대비 = 후보 수익률 - 같은 구간 비트코인 수익률 (평균)</p>
+    <table class="reco-table perf-list">
+    <thead><tr><th>추천 시각</th><th>모드</th><th>후보</th><th>점수</th><th>추천가</th>
+      <th>4시간 수익</th><th>최대↑ / ↓</th><th>24시간 수익</th><th>최대↑ / ↓</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="dim">최근 300개까지 표시. 기록은 이 기기에만 저장됩니다.</p>`;
+}
+
+async function updatePerf() {
+  const changed = await Perf.update();
+  if (changed && reco.view === "reco" && reco.mode === "perf") renderReco();
+}
+updatePerf();
+setInterval(updatePerf, 5 * 60 * 1000);
 
 function renderForm() {
   $("reco-form").innerHTML = RECO_FIELDS
@@ -137,7 +208,11 @@ $("reco-run").addEventListener("click", async () => {
         $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name}` : `${total}개 조회 완료`;
       },
       () => reco.running !== token);
-    if (result) reco.last[mode] = result;
+    if (result) {
+      reco.last[mode] = result;
+      const added = Perf.add(result, reco.cfg); // 성과 기록에 저장 (4시간 안 같은 추천은 건너뜀)
+      $("reco-progress").textContent += ` · 성과 기록 ${added}개 저장`;
+    }
   } catch (e) {
     $("reco-progress").textContent = `검색 실패: ${e.message}`;
   } finally {
@@ -150,7 +225,7 @@ $("reco-run").addEventListener("click", async () => {
 $("reco-result").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-market]");
   if (!tr) return;
-  const unit = reco.mode === "rising" ? "1h" : "4h";
+  const unit = (tr.dataset.mode ?? reco.mode) === "rising" ? "1h" : "4h";
   state.market = tr.dataset.market;
   state.unit = unit;
   store.set("market", state.market);
