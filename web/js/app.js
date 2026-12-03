@@ -1,8 +1,27 @@
 // 2단계: 코인 목록(검색, 즐겨찾기, 등락률), 봉 전환, 주기적 조회로 실시간 갱신.
 // 3단계: 가격 아래 별도 칸에 거래량, RSI(25~30 구간 표시).
+// 4단계: 이동평균, VWMA100, 프리셋, 지표 토글(오른쪽 패널).
 
 const UNIT_NAMES = { "15m": "15분", "1h": "1시간", "4h": "4시간", "1d": "일" };
-const CANDLE_COUNT = 600;
+const CANDLE_COUNT = 800; // MA400이 화면 범위를 충분히 덮도록
+
+// 가격 칸에 그릴 수 있는 선. 얇고 흐리게 그린다.
+const LINES = [
+  { id: "ma50",    label: "MA50",    color: "rgba(255, 167, 38, 0.75)",  calc: (c) => Ind.sma(c, 50) },
+  { id: "ma60",    label: "MA60",    color: "rgba(255, 213, 79, 0.75)",  calc: (c) => Ind.sma(c, 60) },
+  { id: "ma200",   label: "SMA200",  color: "rgba(102, 187, 106, 0.8)",  calc: (c) => Ind.sma(c, 200) },
+  { id: "ma240",   label: "MA240",   color: "rgba(77, 208, 225, 0.75)",  calc: (c) => Ind.sma(c, 240) },
+  { id: "ma400",   label: "MA400",   color: "rgba(240, 98, 146, 0.75)",  calc: (c) => Ind.sma(c, 400) },
+  { id: "vwma100", label: "VWMA100", color: "rgba(225, 225, 225, 0.6)",  calc: (c, v) => Ind.vwma(c, v, 100) },
+];
+
+// 버튼 하나로 전환. unit이 null이면 현재 봉을 유지한다.
+const PRESETS = [
+  { id: "basic", name: "기본",     unit: "4h",  lines: ["ma200", "vwma100"] },
+  { id: "scalp", name: "단타",     unit: "15m", lines: ["ma50", "vwma100"] },
+  { id: "long",  name: "장기",     unit: "1d",  lines: ["ma60", "ma240", "ma400"] }, // 이 프리셋만 선 3개
+  { id: "clean", name: "깨끗하게", unit: null,  lines: [] },
+];
 const CHART_POLL_MS = 3000;  // 차트 마지막 봉 갱신 주기
 const LIST_POLL_MS = 10000;  // 코인 목록 현재가 갱신 주기
 
@@ -18,6 +37,8 @@ const state = {
   market: store.get("market", "KRW-BTC"),
   unit: store.get("unit", "4h"),
   favs: new Set(store.get("favs", [])),
+  lines: new Set(store.get("lines", PRESETS[0].lines)), // 처음 켜면 '기본' 프리셋 (선 2개)
+  panelOpen: store.get("panelOpen", true),
   markets: [],          // [{ market, korean_name, english_name }]
   tickers: new Map(),   // market -> { price, changeRate, value24h }
   query: "",
@@ -81,6 +102,29 @@ const rsiLine = chart.addSeries(LightweightCharts.LineSeries, {
   autoscaleInfoProvider: fixed0to100,
 }, 2);
 
+// 가격 칸의 이동평균선: 얇고 흐리게, 라벨 없음. 켜진 것만 계산해서 그린다.
+const lineSeries = new Map(LINES.map((def) => [def.id, chart.addSeries(LightweightCharts.LineSeries, {
+  ...NO_LABELS,
+  color: def.color,
+  lineWidth: 1,
+  crosshairMarkerVisible: false,
+  visible: false,
+}, 0)]));
+
+function linePoints(def, bars) {
+  const values = def.calc(bars.map((b) => b.close), bars.map((b) => b.volume));
+  return bars.map((b, i) => (values[i] == null ? { time: b.time } : { time: b.time, value: values[i] }));
+}
+
+function renderLines() {
+  for (const def of LINES) {
+    const s = lineSeries.get(def.id);
+    const on = state.lines.has(def.id);
+    s.applyOptions({ visible: on });
+    s.setData(on && state.bars.length ? linePoints(def, state.bars) : []);
+  }
+}
+
 // 가격 칸 약 70%, 거래량 15%, RSI 15%
 const panes = chart.panes();
 panes[0].setStretchFactor(70);
@@ -115,6 +159,8 @@ function applyBars(fresh) {
   }
   if (!changed.length) return;
   const pts = rsiPoints(bars); // 전체로 다시 계산해야 처음 불러온 값과 똑같다
+  const onLines = LINES.filter((d) => state.lines.has(d.id))
+    .map((d) => [lineSeries.get(d.id), linePoints(d, bars)]);
   // 차트는 마지막 점만 고치거나 뒤에 붙일 수 있으므로 시간 순서대로 넣는다.
   for (const i of changed) {
     const b = bars[i];
@@ -122,6 +168,7 @@ function applyBars(fresh) {
     volume.update(volBar(b));
     rsiZone.update({ time: b.time, value: RSI_HIGH });
     rsiLine.update(pts[i]);
+    for (const [s, lp] of onLines) s.update(lp[i]);
   }
 }
 
@@ -151,8 +198,9 @@ async function loadChart() {
     if (seq !== state.seq) return; // 그새 다른 코인/봉으로 바뀜
     const d = decimalsFor(bars.at(-1)?.close ?? 1000);
     candles.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 10 ** -d } });
-    setAllData(bars);
     state.bars = bars;
+    setAllData(bars);
+    renderLines();
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}`);
   } catch (e) {
@@ -190,7 +238,60 @@ function updateHeader() {
   for (const b of document.querySelectorAll("#units button")) {
     b.classList.toggle("on", b.dataset.unit === state.unit);
   }
+  renderControls();
 }
+
+// ---------- 프리셋, 지표 토글 ----------
+function presetMatches(p) {
+  if (p.unit && p.unit !== state.unit) return false;
+  return p.lines.length === state.lines.size && p.lines.every((id) => state.lines.has(id));
+}
+
+function renderControls() {
+  $("presets").innerHTML = PRESETS.map((p) =>
+    `<button data-preset="${p.id}" class="${presetMatches(p) ? "on" : ""}">${p.name}</button>`).join("");
+  $("toggles").innerHTML = LINES.map((d) => `<label>
+      <input type="checkbox" data-line="${d.id}" ${state.lines.has(d.id) ? "checked" : ""}>
+      <i style="background:${d.color}"></i>${d.label}
+    </label>`).join("");
+  document.body.classList.toggle("panel-closed", !state.panelOpen);
+  $("panel-btn").textContent = state.panelOpen ? "▶" : "◀";
+}
+
+function setLines(ids) {
+  state.lines = new Set(ids);
+  store.set("lines", [...state.lines]);
+}
+
+$("presets").addEventListener("click", (e) => {
+  const p = PRESETS.find((x) => x.id === e.target.closest("button")?.dataset.preset);
+  if (!p) return;
+  setLines(p.lines);
+  if (p.unit && p.unit !== state.unit) {
+    state.unit = p.unit;
+    store.set("unit", p.unit);
+    loadChart(); // 선도 함께 다시 그린다
+  } else {
+    renderLines();
+    renderControls();
+  }
+});
+
+$("toggles").addEventListener("change", (e) => {
+  const id = e.target.dataset.line;
+  if (!id) return;
+  const next = new Set(state.lines);
+  e.target.checked ? next.add(id) : next.delete(id);
+  setLines([...next]);
+  renderLines();
+  renderControls();
+});
+
+$("panel-btn").addEventListener("click", () => {
+  state.panelOpen = !state.panelOpen;
+  store.set("panelOpen", state.panelOpen);
+  renderControls();
+});
 
 // ---------- 코인 목록 ----------
 function fmtPrice(p) {

@@ -27,7 +27,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .down { color: #4a80ff; }
 
 /* 가운데: 차트 */
-#center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#center { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+#side, #panel { flex-shrink: 0; }
 #top { display: flex; gap: 12px; align-items: center; padding: 6px 12px;
   border-bottom: 1px solid #22262e; font-size: 13px; white-space: nowrap; }
 #status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -37,6 +38,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #units button { background: #161a21; border: 1px solid #2a2f38; border-radius: 4px;
   padding: 4px 10px; font-size: 12px; color: #9aa2ad; }
 #units button.on { background: #2a3140; color: #fff; border-color: #3d4554; }
+#presets { display: flex; gap: 2px; margin-left: 8px; padding-left: 10px; border-left: 1px solid #2a2f38; }
+#presets button { background: none; border: 1px solid transparent; border-radius: 4px;
+  padding: 4px 9px; font-size: 12px; color: #9aa2ad; }
+#presets button:hover { border-color: #2a2f38; }
+#presets button.on { color: #fff; border-color: #3d4554; background: #1b2029; }
+#panel-btn { background: none; border: 1px solid #2a2f38; border-radius: 4px;
+  padding: 2px 8px; font-size: 11px; color: #9aa2ad; }
+
+/* 오른쪽: 접을 수 있는 패널 */
+#panel { width: 200px; border-left: 1px solid #22262e; padding: 10px 12px; font-size: 13px;
+  overflow-y: auto; }
+body.panel-closed #panel { display: none; }
+#panel h3 { margin: 0 0 8px; font-size: 12px; color: #7d8590; font-weight: 600; }
+#toggles label { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
+#toggles i { width: 14px; height: 2px; display: inline-block; }
 #status { margin-left: auto; color: #7d8590; font-size: 12px; }
 #status.error { color: #ff6b6b; }
 #chart { flex: 1; min-height: 0; }
