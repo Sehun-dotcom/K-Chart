@@ -15,6 +15,10 @@
 
   <main id="center">
     <header id="top">
+      <div id="tabs">
+        <button data-view="chart" class="on">차트</button>
+        <button data-view="reco">추천</button>
+      </div>
       <span id="name">-</span>
       <span id="market">-</span>
       <div id="units">
@@ -28,6 +32,25 @@
       <button id="panel-btn" title="오른쪽 패널 접기/펴기">▶</button>
     </header>
     <div id="chart"></div>
+
+    <!-- 추천 탭: 차트와 분리. 모두 '후보'이며 상승을 보장하지 않는다. -->
+    <section id="reco">
+      <div class="reco-bar">
+        <div id="reco-modes">
+          <button data-mode="rising" class="on">상승 정렬</button>
+          <button data-mode="oversold">과매도 반등</button>
+        </div>
+        <button id="reco-run">검색 시작</button>
+        <span id="reco-progress"></span>
+      </div>
+      <p id="reco-desc"></p>
+      <div id="reco-btc"></div>
+      <div id="reco-result"></div>
+      <details id="reco-settings">
+        <summary>조건 설정</summary>
+        <form id="reco-form"></form>
+      </details>
+    </section>
   </main>
 
   <aside id="panel">
@@ -43,6 +66,8 @@
   <script src="vendor/lightweight-charts-5.3.0.js"></script>
   <script src="js/api.js"></script>
   <script src="js/indicators.js"></script>
+  <script src="js/scan.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/reco.js"></script>
 </body>
 </html>
