@@ -136,6 +136,11 @@
 11. ABC
 12. 엘리어트 파동
 
+## 노트북 오가기
+- 저장소: https://github.com/Sehun-dotcom/K-Chart (비공개)
+- 작업 시작 전 `git pull`, 작업 끝나면 커밋 후 `git push`.
+- `.venv`는 올리지 않는다. 각 노트북에서 `run.bat`이 처음 실행 때 만든다.
+
 ## 진행 상황 (노트북을 오갈 때 여기부터 확인)
 - [x] 1단계 (2026-12-03): KRW-BTC 4시간 캔들 600개, `run.bat` → http://127.0.0.1:8765
   - 구조: `server/main.py`(FastAPI 중계), `web/js/api.js`(데이터 요청 전담), `web/js/app.js`(화면), `web/vendor/lightweight-charts-5.3.0.js`
