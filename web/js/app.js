@@ -7,12 +7,12 @@ const CANDLE_COUNT = 800; // MA400이 화면 범위를 충분히 덮도록
 
 // 가격 칸에 그릴 수 있는 선. 얇고 흐리게 그린다.
 const LINES = [
-  { id: "ma50",    label: "MA50",    color: "rgba(255, 167, 38, 0.75)",  calc: (c) => Ind.sma(c, 50) },
-  { id: "ma60",    label: "MA60",    color: "rgba(255, 213, 79, 0.75)",  calc: (c) => Ind.sma(c, 60) },
-  { id: "ma200",   label: "SMA200",  color: "rgba(102, 187, 106, 0.8)",  calc: (c) => Ind.sma(c, 200) },
-  { id: "ma240",   label: "MA240",   color: "rgba(77, 208, 225, 0.75)",  calc: (c) => Ind.sma(c, 240) },
-  { id: "ma400",   label: "MA400",   color: "rgba(240, 98, 146, 0.75)",  calc: (c) => Ind.sma(c, 400) },
-  { id: "vwma100", label: "VWMA100", color: "rgba(225, 225, 225, 0.6)",  calc: (c, v) => Ind.vwma(c, v, 100) },
+  { id: "ma50",    label: "MA50",    color: "rgba(239, 108, 0, 0.85)",  calc: (c) => Ind.sma(c, 50) },
+  { id: "ma60",    label: "MA60",    color: "rgba(190, 150, 0, 0.9)",  calc: (c) => Ind.sma(c, 60) },
+  { id: "ma200",   label: "SMA200",  color: "rgba(46, 158, 68, 0.85)",  calc: (c) => Ind.sma(c, 200) },
+  { id: "ma240",   label: "MA240",   color: "rgba(0, 140, 160, 0.85)",  calc: (c) => Ind.sma(c, 240) },
+  { id: "ma400",   label: "MA400",   color: "rgba(194, 24, 91, 0.8)",  calc: (c) => Ind.sma(c, 400) },
+  { id: "vwma100", label: "VWMA100", color: "rgba(70, 70, 80, 0.75)",  calc: (c, v) => Ind.vwma(c, v, 100) },
 ];
 
 // 버튼 하나로 전환. unit이 null이면 현재 봉을 유지한다.
@@ -55,18 +55,18 @@ const statusEl = $("status");
 // ---------- 차트 ----------
 const chart = LightweightCharts.createChart($("chart"), {
   autoSize: true,
-  layout: { background: { color: "#0f1115" }, textColor: "#aab1bb" },
-  grid: { vertLines: { color: "#1a1d24" }, horzLines: { color: "#1a1d24" } },
-  timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#2a2f38" },
-  rightPriceScale: { borderColor: "#2a2f38" },
+  layout: { background: { color: "#ffffff" }, textColor: "#4a525c" },
+  grid: { vertLines: { color: "#f0f2f5" }, horzLines: { color: "#f0f2f5" } },
+  timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#d0d6dd" },
+  rightPriceScale: { borderColor: "#d0d6dd" },
   localization: { locale: "ko-KR" },
 });
 
 // 캔들은 진하게. 현재가 라벨만 남긴다.
 const candles = chart.addSeries(LightweightCharts.CandlestickSeries, {
-  upColor: "#ef3b3b", downColor: "#2f6bff",
-  borderUpColor: "#ef3b3b", borderDownColor: "#2f6bff",
-  wickUpColor: "#ef3b3b", wickDownColor: "#2f6bff",
+  upColor: "#d92b2b", downColor: "#1e5bd8",
+  borderUpColor: "#d92b2b", borderDownColor: "#1e5bd8",
+  wickUpColor: "#d92b2b", wickDownColor: "#1e5bd8",
   priceLineVisible: true,
   lastValueVisible: true,
 });
@@ -75,8 +75,8 @@ const candles = chart.addSeries(LightweightCharts.CandlestickSeries, {
 const NO_LABELS = { lastValueVisible: false, priceLineVisible: false };
 
 // 칸 1: 거래량 (흐리게)
-const VOL_UP = "rgba(239, 59, 59, 0.45)";
-const VOL_DOWN = "rgba(47, 107, 255, 0.45)";
+const VOL_UP = "rgba(217, 43, 43, 0.35)";
+const VOL_DOWN = "rgba(30, 91, 216, 0.35)";
 const volume = chart.addSeries(LightweightCharts.HistogramSeries, {
   ...NO_LABELS,
   priceFormat: { type: "volume" },
@@ -88,8 +88,8 @@ const fixed0to100 = () => ({ priceRange: { minValue: 0, maxValue: 100 } });
 const rsiZone = chart.addSeries(LightweightCharts.BaselineSeries, {
   ...NO_LABELS,
   baseValue: { type: "price", price: RSI_LOW },
-  topFillColor1: "rgba(245, 197, 66, 0.18)",
-  topFillColor2: "rgba(245, 197, 66, 0.18)",
+  topFillColor1: "rgba(240, 165, 0, 0.25)",
+  topFillColor2: "rgba(240, 165, 0, 0.25)",
   topLineColor: "rgba(0, 0, 0, 0)",
   bottomFillColor1: "rgba(0, 0, 0, 0)",
   bottomFillColor2: "rgba(0, 0, 0, 0)",
@@ -99,7 +99,7 @@ const rsiZone = chart.addSeries(LightweightCharts.BaselineSeries, {
 }, 2);
 const rsiLine = chart.addSeries(LightweightCharts.LineSeries, {
   ...NO_LABELS,
-  color: "rgba(186, 160, 255, 0.85)",
+  color: "rgba(110, 70, 200, 0.9)",
   lineWidth: 1,
   priceFormat: { type: "price", precision: 1, minMove: 0.1 },
   autoscaleInfoProvider: fixed0to100,
@@ -147,17 +147,21 @@ const zoneBand = {
           target.useBitmapCoordinateSpace(({ context: ctx, bitmapSize, verticalPixelRatio }) => {
             const s = self.series;
             if (!s) return;
-            const fill = (z, color) => {
+            const fill = (z, rgb) => {
               if (!z) return;
               const y1 = s.priceToCoordinate(z.high), y2 = s.priceToCoordinate(z.low);
               if (y1 == null || y2 == null) return;
               const top = Math.round(Math.min(y1, y2) * verticalPixelRatio);
               const h = Math.max(1, Math.round(Math.abs(y2 - y1) * verticalPixelRatio));
-              ctx.fillStyle = color;
+              const edge = Math.max(1, Math.round(verticalPixelRatio));
+              ctx.fillStyle = `rgba(${rgb}, 0.14)`; // 띠 안쪽
               ctx.fillRect(0, top, bitmapSize.width, h);
+              ctx.fillStyle = `rgba(${rgb}, 0.55)`; // 위아래 경계선
+              ctx.fillRect(0, top, bitmapSize.width, edge);
+              ctx.fillRect(0, top + h - edge, bitmapSize.width, edge);
             };
-            fill(self.zones.above, "rgba(239, 59, 59, 0.10)");
-            fill(self.zones.below, "rgba(47, 107, 255, 0.12)");
+            fill(self.zones.above, "217, 43, 43");
+            fill(self.zones.below, "30, 91, 216");
           });
         },
       }),
