@@ -6,12 +6,33 @@
 const Api = (() => {
   const PER_REQUEST = 200; // 업비트 요청당 최대 캔들 수
 
-  async function getCandlePage(market, unit, count, to) {
-    const q = new URLSearchParams({ market, unit, count: String(count) });
-    if (to) q.set("to", to);
-    const r = await fetch(`/api/candles?${q}`);
-    if (!r.ok) throw new Error(`캔들 조회 실패 (${r.status}): ${await r.text()}`);
+  async function get(path, params = {}) {
+    const q = new URLSearchParams(params);
+    const r = await fetch(`/api/${path}?${q}`);
+    if (!r.ok) throw new Error(`조회 실패 (${r.status}): ${await r.text()}`);
     return r.json();
+  }
+
+  // KRW 마켓 목록: [{ market, korean_name, english_name }]
+  async function getMarkets() {
+    return get("markets");
+  }
+
+  // 현재가: [{ market, price, changeRate, value24h }]
+  async function getTickers(markets) {
+    const rows = await get("tickers", { markets: markets.join(",") });
+    return rows.map((t) => ({
+      market: t.market,
+      price: t.trade_price,
+      changeRate: t.signed_change_rate, // 전일 종가 대비 (0.012 = +1.2%)
+      value24h: t.acc_trade_price_24h,
+    }));
+  }
+
+  // 최근 count개(200 이하). 결과는 오래된 것 -> 최신 순.
+  async function getRecentCandles(market, unit, count) {
+    const page = await get("candles", { market, unit, count: String(count) });
+    return page.map(toBar).sort((a, b) => a.time - b.time);
   }
 
   // total개를 200개씩 나눠 받아 이어 붙인다. 결과는 오래된 것 -> 최신 순.
@@ -20,16 +41,16 @@ const Api = (() => {
     let to = null;
     while (byTime.size < total) {
       const need = Math.min(PER_REQUEST, total - byTime.size);
-      const page = await getCandlePage(market, unit, need, to);
+      const params = { market, unit, count: String(need) };
+      if (to) params.to = to;
+      const page = await get("candles", params);
       if (!page.length) break;
       for (const c of page) byTime.set(c.candle_date_time_utc, c);
       // 업비트는 최신 -> 과거 순으로 준다. 가장 오래된 봉 시각이 다음 요청의 끝(제외).
       to = page[page.length - 1].candle_date_time_utc + "Z";
       if (page.length < need) break; // 상장 초기까지 다 받음
     }
-    return [...byTime.values()]
-      .map(toBar)
-      .sort((a, b) => a.time - b.time);
+    return [...byTime.values()].map(toBar).sort((a, b) => a.time - b.time);
   }
 
   // 차트는 UTC로 그리므로, 한국 시간 문자열을 그대로 UTC처럼 넣어 한국 시간으로 보이게 한다.
@@ -45,5 +66,5 @@ const Api = (() => {
     };
   }
 
-  return { getCandles };
+  return { getMarkets, getTickers, getCandles, getRecentCandles };
 })();

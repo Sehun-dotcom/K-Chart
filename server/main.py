@@ -58,5 +58,19 @@ async def candles(
     return JSONResponse(data, headers={"X-Upbit-Remaining-Req": remaining or ""})
 
 
+@app.get("/api/markets")
+async def markets():
+    """KRW 마켓 목록 (코드, 한글 이름, 영문 이름)."""
+    data, _ = await upbit_get("market/all", {"isDetails": "false"})
+    return [m for m in data if m["market"].startswith("KRW-")]
+
+
+@app.get("/api/tickers")
+async def tickers(markets: str = Query(..., pattern=r"^KRW-[A-Z0-9]+(,KRW-[A-Z0-9]+)*$")):
+    """여러 코인의 현재가를 한 번에 조회."""
+    data, _ = await upbit_get("ticker", {"markets": markets})
+    return data
+
+
 # 화면 파일 (맨 마지막에 등록해야 /api 경로를 가리지 않는다)
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

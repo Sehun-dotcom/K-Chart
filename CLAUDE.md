@@ -145,7 +145,10 @@
 - [x] 1단계 (2026-12-03): KRW-BTC 4시간 캔들 600개, `run.bat` → http://127.0.0.1:8765
   - 구조: `server/main.py`(FastAPI 중계), `web/js/api.js`(데이터 요청 전담), `web/js/app.js`(화면), `web/vendor/lightweight-charts-5.3.0.js`
   - 업비트 응답 그룹이 `candles`인 것 확인 (origin 아님)
-- [ ] 1-1단계: 시험용 APK (Node.js, Android Studio 설치 필요)
+- [ ] 1-1단계: 시험용 APK (Node.js, Android Studio 설치 필요) → **집 노트북에서 진행 예정**
+- [x] 2단계 (2026-12-03): 코인 목록(검색, 즐겨찾기 먼저·거래대금순, 등락률), 봉 전환, 실시간 갱신
+  - 차트 3초마다 최근 봉 2개 조회, 목록 10초마다 현재가 조회. 탭이 가려지면 조회 멈춤
+  - 즐겨찾기·마지막 코인·봉은 localStorage(기기별) 저장
 
 ## 나중에 (지금 만들지 않음)
 - 매수/매도 신호 마커
