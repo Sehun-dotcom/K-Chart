@@ -286,5 +286,55 @@ const Ind = (() => {
     return first ?? { type: null, reason: "고점 선과 저점 선의 기간이 겹치지 않음" };
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, lineAt, classifyPattern, chartPattern };
+  // ---------- ABC (12단계) ----------
+  // 세 점 A, B, C: A→B 한 번 움직이고, B→C 일부 되돌린 뒤, C에서 AB와 같은 길이(1.0, 1.618)만큼 간다고 보는 목표가.
+  //  - 상승 ABC: A 저점 → B 고점 → C 저점 (C > A). 하락 ABC: A 고점 → B 저점 → C 고점 (C < A).
+  //  - B 되돌림 비율 = BC 길이 / AB 길이. 100% 이상(C가 A를 넘음)이면 ABC가 아니다.
+  //  - 무효 가격 = A. C 뒤 마감 봉 종가가 A를 넘어 이탈하면 무효.
+  //  - 목표가 도달은 C 뒤 마감 봉의 고가(하락은 저가)가 닿았는지로 본다.
+  // 점은 { i, p } (봉 위치, 가격). 반환: { type: null, reason } 또는 { dir, A, B, C, retrace, t1, t1618, ... }
+  function abcFrom(bars, A, B, C) {
+    const none = (reason) => ({ type: null, reason, A, B, C });
+    if (!(A.i < B.i && B.i < C.i)) return none("A → B → C 시간 순서가 아님");
+    const dir = B.p > A.p ? "up" : "down";
+    const sign = dir === "up" ? 1 : -1;
+    if (sign * (B.p - C.p) <= 0) return none("C가 B 쪽으로 되돌리지 않음");
+    const ab = Math.abs(B.p - A.p), bc = Math.abs(B.p - C.p);
+    const retrace = bc / ab;
+    if (retrace >= 1) return none(`C가 A를 넘어 되돌림 (${(retrace * 100).toFixed(0)}%)`);
+
+    const t1 = C.p + sign * ab, t1618 = C.p + sign * ab * 1.618;
+    const lastClosed = bars.length - 2;
+    let invalidated = null, reached1 = null, reached1618 = null;
+    for (let i = C.i + 1; i <= lastClosed; i++) {
+      const b = bars[i];
+      const ext = dir === "up" ? b.high : b.low;
+      if (!reached1 && sign * (ext - t1) >= 0) reached1 = i;
+      if (!reached1618 && sign * (ext - t1618) >= 0) reached1618 = i;
+      if (sign * (b.close - A.p) < 0) { invalidated = i; break; }
+    }
+    return { type: "abc", dir, A, B, C, retrace, t1, t1618, invalid: A.p,
+      reached1, reached1618, invalidated };
+  }
+
+  // 가장 최근 ABC 1개: 확정된 스윙 점을 고점/저점이 번갈아 나오게 정리한 뒤 마지막 세 점.
+  // (같은 종류가 연달아 나오면 더 높은 고점 / 더 낮은 저점 하나만 남긴다)
+  function abc(bars, n = 5) {
+    const alt = [];
+    for (const s of swings(bars, n).filter((x) => x.confirmed)) {
+      const last = alt.at(-1);
+      if (last && last.type === s.type) {
+        if (s.type === "H" ? s.price >= last.price : s.price <= last.price) alt[alt.length - 1] = s;
+      } else alt.push(s);
+    }
+    if (alt.length < 3) return { type: null, reason: "확정된 고점·저점이 3개 안 됨" };
+    const pick = (end) => alt.slice(end - 3, end).map((s) => ({ i: s.i, p: s.price }));
+    const latest = abcFrom(bars, ...pick(alt.length));
+    if (latest.type || alt.length < 4) return latest;
+    // 마지막 세 점에서 C가 A를 넘었다면(추세가 이어짐) 한 점 앞의 세 점이 가장 최근 ABC다
+    const prev = abcFrom(bars, ...pick(alt.length - 1));
+    return prev.type ? prev : latest;
+  }
+
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, lineAt, classifyPattern, chartPattern, abcFrom, abc };
 })();

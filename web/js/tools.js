@@ -8,11 +8,12 @@
 const TOOL_DEFS = [
   { id: "trend", name: "추세선", desc: "최근 확정 저점 2개를 이은 지지선, 고점 2개를 이은 저항선" },
   { id: "pattern", name: "차트 패턴", desc: "삼각형·웨지·플래그·박스 중 가장 최근 패턴 1개 (추세선 2개 + 돌파/무효/목표가)" },
+  { id: "abc", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
 ];
 
 const Tools = (() => {
   const COLORS = { support: "#1e5bd8", resistance: "#d92b2b", manual: "#3a3f47",
-    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a" };
+    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a", abc: "#6b4fd8" };
   const HIT_PX = 10;          // 기준점을 잡을 수 있는 거리
   const overrides = new Map(); // "코인|봉" -> { support: {a,b}, resistance: {a,b} } (끌어서 고친 자동 선)
   let model = { lines: [], points: [], info: null };
@@ -37,8 +38,9 @@ const Tools = (() => {
   // ---------- 계산 ----------
   function compute() {
     indexOf = new Map(state.bars.map((b, i) => [b.time, i]));
-    model = { lines: [], points: [], levels: [], info: null, pattern: null };
+    model = { lines: [], points: [], levels: [], handles: [], info: null, pattern: null, abc: null };
     if (state.tool === "pattern" && state.bars.length >= 10) return computePattern();
+    if (state.tool === "abc" && state.bars.length >= 10) return computeAbc();
     if (state.tool !== "trend" || state.bars.length < 10) return;
 
     const bars = state.bars;
@@ -108,6 +110,29 @@ const Tools = (() => {
     model.levelFrom = res.end;
   }
 
+  // ABC: 가장 최근 세 점 (Ind.abc). 점을 끌어 고치면 그 세 점으로 다시 계산한다.
+  function computeAbc() {
+    const bars = state.bars;
+    const ov = (overrides.get(key()) ?? {}).abc;
+    let res = Ind.abc(bars, state.swingN);
+    if (ov) {
+      const idx = (q) => ({ i: at(q), p: q.p });
+      const [A, B, C] = ["A", "B", "C"].map((k) => idx(ov[k]));
+      res = [A, B, C].every((q) => q.i != null) ? Ind.abcFrom(bars, A, B, C)
+        : { type: null, reason: "점이 불러온 봉 범위 밖" };
+    }
+    model.abc = { ...res, edited: !!ov };
+    if (!res.A || (!res.type && !ov)) return; // 해당 없음이면 그리지 않는다 (고치는 중이면 남긴다)
+    for (const k of ["A", "B", "C"]) {
+      const q = res[k];
+      model.handles.push({ id: k, t: bars[q.i].time, p: q.p });
+      model.points.push({ t: bars[q.i].time, p: q.p, kind: "abc", confirmed: true });
+    }
+    if (!res.type) return;
+    model.levels.push({ p: res.t1, kind: "target" }, { p: res.t1618, kind: "target" }, { p: res.invalid, kind: "invalid" });
+    model.levelFrom = res.C.i;
+  }
+
   // ---------- 그리기 (프리미티브) ----------
   const prim = {
     requestUpdate: null,
@@ -162,6 +187,27 @@ const Tools = (() => {
     }
     ctx.lineWidth = 1.5;
     ctx.globalAlpha = 1;
+    // ABC: A-B-C를 잇는 선과 글자
+    if (model.handles.length === 3) {
+      const cs = model.handles.map((h) => { const i = at(h); return i == null ? null : xy(i, h.p); });
+      if (cs.every(Boolean)) {
+        ctx.strokeStyle = COLORS.abc;
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(cs[0].x, cs[0].y);
+        for (const c of cs.slice(1)) ctx.lineTo(c.x, c.y);
+        ctx.stroke();
+        const up = model.abc?.dir === "up";
+        ctx.fillStyle = COLORS.abc;
+        ctx.font = "bold 12px 'Malgun Gothic', sans-serif";
+        ctx.textAlign = "center";
+        model.handles.forEach((h, k) => {
+          // 저점 글자는 아래, 고점 글자는 위 (상승 ABC는 A·C가 저점)
+          const low = (k !== 1) === up;
+          ctx.textBaseline = low ? "top" : "bottom";
+          ctx.fillText(h.id, cs[k].x, cs[k].y + (low ? 8 : -8));
+        });
+      }
+    }
     for (const p of model.points) {
       const i = at(p);
       const c = i == null ? null : xy(i, p.p);
@@ -238,6 +284,7 @@ const Tools = (() => {
       return;
     }
     if (state.tool === "pattern") { el.innerHTML = patternText(); return; }
+    if (state.tool === "abc") { el.innerHTML = abcText(); return; }
     if (state.tool !== "trend" || !model.info) { el.innerHTML = ""; return; }
     const { support, resistance, unconfirmed } = model.info;
     const unc = unconfirmed.map((s) => `<small>${s.type === "H" ? "고점" : "저점"} 후보 ${fmtBarTime(state.bars[s.i].time)}
@@ -286,6 +333,32 @@ const Tools = (() => {
       <div><b>가격</b>${sc}
         <small class="dim">목표가 거리 = ${r.pole ? "깃대 길이" : "패턴 높이"} ${fmtPrice(r.move)}.
           무효 가격 = 반대쪽 추세선. ${r.breakout ? "돌파한 봉 기준." : "지금 봉 기준."}</small></div>${note}`;
+  }
+
+  function abcText() {
+    const r = model.abc;
+    const note = `<small class="note">'후보'입니다. 매수/매도 신호가 아닙니다. A·B·C 점을 끌어서 고칠 수 있습니다.</small>`;
+    if (!r) return "";
+    const edited = r.edited ? ` <small class="edited">직접 고침</small>` : "";
+    if (!r.type) return `<div><b>해당 없음</b>${edited}<small>${r.reason ?? ""}</small></div>${note}`;
+    const bars = state.bars, last = bars.length - 1, price = bars[last].close;
+    const vs = (p) => `${fmtPrice(p)} <span class="dim">(현재가에서 ${fmtPct(p / price - 1)})</span>`;
+    const pt = (k) => `<small>${k} ${fmtBarTime(bars[r[k].i].time)} · ${fmtPrice(r[k].p)}</small>`;
+    const ago = (i) => `${last - i}봉 전 (${fmtBarTime(bars[i].time)})`;
+    const status = r.invalidated != null ? `<b class="up">무효</b> · A 이탈 ${ago(r.invalidated)}`
+      : r.reached1618 != null ? `1.618 목표 도달 · ${ago(r.reached1618)}`
+      : r.reached1 != null ? `1.0 목표 도달 · ${ago(r.reached1)} · 1.618 남음`
+      : "진행 중 (목표 미도달)";
+    return `<div><b>${r.dir === "up" ? "상승 ABC" : "하락 ABC"}</b> <small class="tag-c">후보</small>${edited}
+        <small>${r.dir === "up" ? "A 저점 → B 고점 → C 저점" : "A 고점 → B 저점 → C 고점"}</small></div>
+      <div><b>점</b>${pt("A")}${pt("B")}${pt("C")}</div>
+      <div><b>B 되돌림</b> ${(r.retrace * 100).toFixed(1)}%<small>BC 길이 / AB 길이 (${fmtPrice(Math.abs(r.B.p - r.C.p))} / ${fmtPrice(Math.abs(r.B.p - r.A.p))})</small></div>
+      <div><b>가격</b>
+        <small><i class="lv" style="background:${COLORS.target}"></i>목표가 1.0 ${vs(r.t1)}</small>
+        <small><i class="lv" style="background:${COLORS.target}"></i>목표가 1.618 ${vs(r.t1618)}</small>
+        <small><i class="lv" style="background:${COLORS.invalid}"></i>무효 가격 (A) ${vs(r.invalid)}</small>
+        <small class="dim">목표가 = C에서 AB 길이의 1.0배, 1.618배</small></div>
+      <div><b>상태</b><small>${status}</small><small class="dim">무효는 마감 봉 종가, 도달은 ${r.dir === "up" ? "고가" : "저가"} 기준</small></div>${note}`;
   }
 
   function refresh() {
@@ -372,6 +445,13 @@ const Tools = (() => {
   // 마우스 근처의 기준점 (자동 선 끝점, 직접 그은 선 끝점)
   function hitAnchor(x, y) {
     let best = null;
+    for (const h of model.handles) { // ABC 점
+      const i = at(h);
+      const c = i == null ? null : xy(i, h.p);
+      if (!c) continue;
+      const d = Math.hypot(c.x - x, c.y - y);
+      if (d <= HIT_PX && (!best || d < best.d)) best = { d, handle: h.id };
+    }
     for (const l of model.lines) {
       for (const end of ["a", "b"]) {
         const i = at(l[end]);
@@ -411,6 +491,14 @@ const Tools = (() => {
     const pt = pointFrom(x, y);
     if (!pt) return;
     chartEl.style.cursor = "grabbing";
+    if (drag.handle) { // ABC 점: 세 점을 함께 고친 값으로 둔다
+      const ov = overrides.get(key()) ?? {};
+      const cur = Object.fromEntries(model.handles.map((h) => [h.id, { t: h.t, p: h.p }]));
+      ov.abc = { ...cur, [drag.handle]: pt };
+      overrides.set(key(), ov);
+      refresh();
+      return;
+    }
     const l = model.lines.find((m) => m.id === drag.lineId);
     if (l?.auto) { // 자동 선(추세선, 패턴 선)은 고친 값을 따로 둔다
       const ov = overrides.get(key()) ?? {};
