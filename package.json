@@ -1,0 +1,15 @@
+{
+  "name": "k-chart",
+  "version": "0.1.0",
+  "private": true,
+  "description": "나만의 차트 (업비트) - 폰 APK용 Capacitor 설정. 화면 코드는 web/ 을 PC와 같이 쓴다.",
+  "scripts": {
+    "sync": "cap sync android",
+    "apk": "cap sync android && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.0.0",
+    "@capacitor/cli": "9.0.0",
+    "@capacitor/core": "9.0.0"
+  }
+}

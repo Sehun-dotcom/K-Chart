@@ -1,0 +1,8 @@
+{
+  "appId": "com.kchart.personal",
+  "appName": "나만의 차트",
+  "webDir": "web",
+  "android": {
+    "allowMixedContent": false
+  }
+}

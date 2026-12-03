@@ -162,7 +162,16 @@
 - [x] 1단계 (2026-12-03): KRW-BTC 4시간 캔들 600개, `run.bat` → http://127.0.0.1:8765
   - 구조: `server/main.py`(FastAPI 중계), `web/js/api.js`(데이터 요청 전담), `web/js/app.js`(화면), `web/vendor/lightweight-charts-5.3.0.js`
   - 업비트 응답 그룹이 `candles`인 것 확인 (origin 아님)
-- [ ] 1-1단계: 시험용 APK (Node.js, Android Studio 설치 필요) → **집 노트북에서 진행 예정**
+- [x] 1-1단계 (2026-12-03, 집 PC): 시험용 APK. 갤럭시 S24 Ultra(안드로이드 17)에서 확인
+  - 업비트 응답 그룹 `candles`·`ticker` (origin 아님), 코인 목록·현재가 정상, 오류 로그 없음
+  - 화면은 아직 PC 배치 그대로라 폰에서 차트가 잘 안 보임 → 7단계(폰 화면)에서 다듬는다
+  - 설치: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` (`O:\android\platform-tools\adb.exe`)
+  - Capacitor 9.0.0 (버전 고정, `package.json`), `capacitor.config.json` (appId `com.kchart.personal`, webDir `web`), `android/` 폴더
+  - 폰 데이터: `api.js`가 `Capacitor.isNativePlatform()`이면 `CapacitorHttp`(네이티브)로 업비트 직접 조회. PC 서버와 같은 줄 세우기·0.11초 간격·429/연결 실패 6회 재시도
+  - 폰에서는 상태 줄에 업비트 응답 그룹 표시 (`· 그룹 candles`, origin이면 `⚠` 경고)
+  - 빌드: `npm install` → `npx cap sync android` → `android`에서 `gradlew assembleDebug`
+    (JAVA_HOME = Android Studio의 `jbr` (JDK 21), 시스템 Java 11로는 안 됨). 결과 `android/app/build/outputs/apk/debug/app-debug.apk`
+  - 집 PC: Node.js 26 LTS, Android SDK `O:\android` (android-37 자동 설치됨), Gradle 캐시 `O:\gradle-home`
 - [x] 2단계 (2026-12-03): 코인 목록(검색, 즐겨찾기 먼저·거래대금순, 등락률), 봉 전환, 실시간 갱신
   - 차트 3초마다 최근 봉 2개 조회, 목록 10초마다 현재가 조회. 탭이 가려지면 조회 멈춤
   - 즐겨찾기·마지막 코인·봉은 localStorage(기기별) 저장

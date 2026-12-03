@@ -1,16 +1,79 @@
 // 데이터 요청은 전부 이 파일에서만 한다.
 // PC/폰 차이도 여기서만 처리한다.
 //  - PC: 같은 주소의 FastAPI 서버(/api/...)를 거친다.
-//  - 폰: (1-1단계에서) CapacitorHttp로 업비트를 직접 부른다. 브라우저 fetch로 업비트 직접 호출 금지.
+//  - 폰: CapacitorHttp(네이티브 HTTP)로 업비트를 직접 부른다. 브라우저 fetch로 업비트 직접 호출 금지.
 
 const Api = (() => {
   const PER_REQUEST = 200; // 업비트 요청당 최대 캔들 수
 
+  // 폰(Capacitor 앱)인지. 폰에서는 PC 서버가 없으므로 업비트를 네이티브 HTTP로 직접 부른다.
+  const isNative = !!window.Capacitor?.isNativePlatform?.();
+  let lastRemaining = ""; // 업비트 Remaining-Req 헤더 (폰에서 group이 origin이 아닌지 확인용)
+
   async function get(path, params = {}) {
+    if (isNative) return nativeGet(path, params);
     const q = new URLSearchParams(params);
     const r = await fetch(`/api/${path}?${q}`);
     if (!r.ok) throw new Error(`조회 실패 (${r.status}): ${await r.text()}`);
     return r.json();
+  }
+
+  // ---------- 폰: CapacitorHttp(네이티브)로 업비트 직접 조회 ----------
+  // PC 서버(server/main.py)와 같은 규칙: 요청을 한 줄로 세우고, 시세 조회는 약 0.11초 간격,
+  // 429(요청 초과)나 연결 실패면 잠시 기다린 뒤 최대 6번 재시도한다.
+  // WebView의 fetch는 Origin 헤더가 붙어 10초 1회로 제한되므로 절대 쓰지 않는다.
+  const UPBIT = "https://api.upbit.com/v1";
+  const UNITS = { "15m": "candles/minutes/15", "1h": "candles/minutes/60", "4h": "candles/minutes/240", "1d": "candles/days" };
+  const TRIES = 6;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let queue = Promise.resolve();
+
+  function nativeGet(path, params) {
+    let upPath, upParams, filter = (d) => d;
+    if (path === "candles") {
+      if (!UNITS[params.unit]) throw new Error(`지원하지 않는 봉: ${params.unit}`);
+      upPath = UNITS[params.unit];
+      upParams = { market: params.market, count: String(params.count ?? 200) };
+      if (params.to) upParams.to = params.to;
+    } else if (path === "markets") {
+      upPath = "market/all";
+      upParams = { isDetails: "false" };
+      filter = (d) => d.filter((m) => m.market.startsWith("KRW-"));
+    } else if (path === "tickers") {
+      upPath = "ticker";
+      upParams = { markets: params.markets };
+    } else throw new Error(`알 수 없는 요청: ${path}`);
+    const job = queue.then(() => upbitNative(upPath, upParams)).then(filter);
+    queue = job.catch(() => {}); // 실패해도 다음 요청은 계속
+    return job;
+  }
+
+  async function upbitNative(path, params) {
+    const http = window.Capacitor.Plugins.CapacitorHttp;
+    for (let attempt = 1; attempt <= TRIES; attempt++) {
+      let r;
+      try {
+        r = await http.request({ method: "GET", url: `${UPBIT}/${path}`, params,
+          headers: { Accept: "application/json" }, connectTimeout: 3000, readTimeout: 10000 });
+      } catch (e) {
+        await sleep(500); // 연결 실패: 다시 시도
+        continue;
+      }
+      if (r.status === 429) { await sleep(500 * attempt); continue; }
+      const h = Object.fromEntries(Object.entries(r.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+      if (h["remaining-req"]) lastRemaining = h["remaining-req"];
+      await sleep(110); // 시세 조회는 초당 약 10회 제한
+      if (r.status !== 200) throw new Error(`조회 실패 (${r.status}): ${JSON.stringify(r.data).slice(0, 200)}`);
+      return typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+    }
+    throw new Error("업비트 연결 실패 또는 요청 제한 초과 (재시도 후에도 실패)");
+  }
+
+  // 폰에서만: 상태 줄에 붙일 업비트 요청 그룹 (예: " · 그룹 candles"). origin이면 경고.
+  function groupNote() {
+    if (!isNative || !lastRemaining) return "";
+    const g = /group=([^;]+)/.exec(lastRemaining)?.[1] ?? "?";
+    return g === "origin" ? ` · ⚠ 그룹 origin (10초 1회 제한)` : ` · 그룹 ${g}`;
   }
 
   // KRW 마켓 목록: [{ market, korean_name, english_name }]
@@ -76,5 +139,5 @@ const Api = (() => {
   // 차트용 time(한국 시간을 UTC처럼 넣은 초)을 실제 시각(ms)으로
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
-  return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs };
+  return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote };
 })();

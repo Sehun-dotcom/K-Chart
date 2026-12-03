@@ -270,7 +270,7 @@ async function loadChart() {
     renderLines();
     renderZones();
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 3 });
-    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}`);
+    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${Api.groupNote()}`);
   } catch (e) {
     if (seq !== state.seq) return;
     // 연결이 잠깐 끊겨도 멈춰 있지 않도록 잠시 뒤 스스로 다시 받는다.
@@ -295,7 +295,7 @@ async function pollChart() {
     }
     applyBars(bars);
     renderZones(); // 현재가가 움직이면 '위/아래' 구간이 바뀔 수 있다
-    setStatus(`캔들 갱신 ${nowText()}`);
+    setStatus(`캔들 갱신 ${nowText()}${Api.groupNote()}`);
   } catch (e) {
     if (seq === state.seq) setStatus(e.message, true);
   } finally {
