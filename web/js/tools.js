@@ -10,6 +10,7 @@ const TOOL_DEFS = [
   { id: "pattern", name: "차트 패턴", desc: "삼각형·웨지·플래그·박스 중 가장 최근 패턴 1개 (추세선 2개 + 돌파/무효/목표가)" },
   { id: "abc", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
   { id: "elliott", name: "엘리어트 파동", desc: "기본 규칙 3개를 지키는 가장 최근 1-5파와 뒤따르는 A-B-C" },
+  { id: "ruler", name: "자 (몇 % 움직였나)", desc: "가격 칸을 두 번 눌러 두 점 사이 변화율·가격 차이·봉 수·시간을 잰다", plain: true },
 ];
 
 const Tools = (() => {
@@ -20,6 +21,9 @@ const Tools = (() => {
   let model = { lines: [], points: [], info: null };
   let drawing = null;        // 직접 긋기 중: { a?: {t,p}, hover?: {x,y} }
   let drag = null;           // 끄는 중: { lineId, end }
+  let measuring = null;      // 자: 첫 점을 누른 뒤 { a: {t,p}, hover?: {t,p} }
+  let downAt = null;         // 누른 위치 (차트를 끌어 움직인 것은 클릭으로 보지 않기 위해)
+  let dragged = false;       // 방금 점을 끌었음 (그 뒤 클릭은 무시)
 
   const key = () => `${state.market}|${state.unit}`;
   const ts = () => chart.timeScale();
@@ -43,6 +47,7 @@ const Tools = (() => {
     if (state.tool === "pattern" && state.bars.length >= 10) return computePattern();
     if (state.tool === "abc" && state.bars.length >= 10) return computeAbc();
     if (state.tool === "elliott" && state.bars.length >= 10) return computeElliott();
+    if (state.tool === "ruler") return computeRuler();
     if (state.tool !== "trend" || state.bars.length < 10) return;
 
     const bars = state.bars;
@@ -165,6 +170,19 @@ const Tools = (() => {
     }
   }
 
+  // 자: 두 점 (첫 점을 누른 뒤에는 마우스 위치까지 미리 보기). 잰 값은 패널에 글로.
+  function computeRuler() {
+    const saved = (overrides.get(key()) ?? {}).ruler;
+    const r = measuring ? { a: measuring.a, b: measuring.hover ?? null, live: true } : saved;
+    if (!r?.a) return;
+    model.ruler = r;
+    if (r.live || !r.b) return;
+    for (const id of ["a", "b"]) { // 끝점은 끌어서 고칠 수 있다
+      model.handles.push({ id, label: "", color: COLORS.manual, t: r[id].t, p: r[id].p });
+      model.points.push({ t: r[id].t, p: r[id].p, kind: "manual", confirmed: true });
+    }
+  }
+
   // ---------- 그리기 (프리미티브) ----------
   const prim = {
     requestUpdate: null,
@@ -262,6 +280,7 @@ const Tools = (() => {
         });
       }
     }
+    if (model.ruler) drawRuler(ctx);
     for (const p of model.points) {
       const i = at(p);
       const c = i == null ? null : xy(i, p.p);
@@ -291,6 +310,37 @@ const Tools = (() => {
     ctx.restore();
   }
 
+  // 자: 두 점을 잇는 화살표와 옅은 상자 (오르면 빨강, 내리면 파랑). 숫자는 패널에.
+  function drawRuler(ctx) {
+    const { a, b } = model.ruler;
+    const ia = at(a);
+    const ca = ia == null ? null : xy(ia, a.p);
+    if (!ca) return;
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = COLORS.manual;
+    ctx.beginPath(); ctx.arc(ca.x, ca.y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    const ib = b ? at(b) : null;
+    const cb = ib == null ? null : xy(ib, b.p);
+    if (!cb) return;
+    const color = b.p >= a.p ? COLORS.resistance : COLORS.support; // 상승 빨강 / 하락 파랑 (차트 색과 같음)
+    ctx.globalAlpha = 0.08;
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.min(ca.x, cb.x), Math.min(ca.y, cb.y), Math.abs(cb.x - ca.x), Math.abs(cb.y - ca.y));
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(ca.x, ca.y); ctx.lineTo(cb.x, cb.y); ctx.stroke();
+    const ang = Math.atan2(cb.y - ca.y, cb.x - ca.x); // 끝점 화살촉
+    ctx.beginPath();
+    ctx.moveTo(cb.x, cb.y);
+    ctx.lineTo(cb.x - 9 * Math.cos(ang - 0.4), cb.y - 9 * Math.sin(ang - 0.4));
+    ctx.moveTo(cb.x, cb.y);
+    ctx.lineTo(cb.x - 9 * Math.cos(ang + 0.4), cb.y - 9 * Math.sin(ang + 0.4));
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
   candles.attachPrimitive(prim);
   const redraw = () => prim.requestUpdate?.();
 
@@ -304,11 +354,12 @@ const Tools = (() => {
   function renderControls() {
     const box = $("tool-box");
     box.innerHTML = TOOL_DEFS.map((d) => `<label class="tg" title="${d.desc}">
-        <input type="checkbox" data-tool="${d.id}" ${state.tool === d.id ? "checked" : ""}> ${d.name} <small>(후보)</small>
+        <input type="checkbox" data-tool="${d.id}" ${state.tool === d.id ? "checked" : ""}> ${d.name}${d.plain ? "" : " <small>(후보)</small>"}
       </label>`).join("")
       + `<label class="tg"><input type="checkbox" id="tool-hide-ma" ${state.toolHideMA ? "checked" : ""}>
           도구 켜면 이동평균선 숨기기</label>`
-      + (state.tool ? `<label class="tg">스윙 판정 좌우 <input type="number" id="swing-n" min="2" max="20"
+      + (state.tool === "ruler" ? `<div class="tool-btns"><button id="ruler-clear">지우기</button></div>`
+        : state.tool ? `<label class="tg">스윙 판정 좌우 <input type="number" id="swing-n" min="2" max="20"
           value="${state.swingN}"> 봉</label>
         <div class="tool-btns">
           ${state.tool === "trend" ? `<button id="tool-draw">${drawing ? "긋기 취소" : "직접 긋기"}</button>` : ""}
@@ -340,6 +391,7 @@ const Tools = (() => {
     if (state.tool === "pattern") { el.innerHTML = patternText(); return; }
     if (state.tool === "abc") { el.innerHTML = abcText(); return; }
     if (state.tool === "elliott") { el.innerHTML = elliottText(); return; }
+    if (state.tool === "ruler") { el.innerHTML = rulerText(); return; }
     if (state.tool !== "trend" || !model.info) { el.innerHTML = ""; return; }
     const { support, resistance, unconfirmed } = model.info;
     const unc = unconfirmed.map((s) => `<small>${s.type === "H" ? "고점" : "저점"} 후보 ${fmtBarTime(state.bars[s.i].time)}
@@ -460,6 +512,35 @@ const Tools = (() => {
       <small class="dim">도달은 마감 봉 ${dirText === "오름" ? "고가" : "저가"}, 무효는 마감 봉 종가 기준</small></div>`;
   }
 
+  const UNIT_SEC = { "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
+  function fmtSpan(sec) {
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    return [d && `${d}일`, h && `${h}시간`, m && `${m}분`].filter(Boolean).join(" ") || "0분";
+  }
+
+  function rulerText() {
+    const hint = `<small class="note">가격 칸을 두 번 누르면 잽니다 (시작 → 끝). 다시 누르면 새로 잽니다.
+      끝점 원을 끌어 고칠 수 있고, Esc로 지웁니다.</small>`;
+    const r = model.ruler;
+    if (!r?.b) return `<p class="hint">${r?.a ? "끝점을 누르세요" : "가격 칸에서 시작점을 누르세요"}</p>${hint}`;
+    const ia = at(r.a), ib = at(r.b);
+    if (ia == null || ib == null) return `<div><b>잰 점이 불러온 봉 범위 밖</b></div>${hint}`;
+    const bars = state.bars, chg = r.b.p / r.a.p - 1;
+    const n = Math.abs(ib - ia);
+    let hi = -Infinity, lo = Infinity;
+    for (let i = Math.min(ia, ib); i <= Math.max(ia, ib); i++) { hi = Math.max(hi, bars[i].high); lo = Math.min(lo, bars[i].low); }
+    const back = chg !== 0 ? r.a.p / r.b.p - 1 : 0; // 끝점에서 시작점으로 돌아가려면
+    return `<div><b class="${chg > 0 ? "up" : chg < 0 ? "down" : ""}" style="font-size:16px">${fmtPct(chg)}</b>
+        ${r.live ? `<small class="dim">재는 중 · 누르면 고정</small>` : ""}
+        <small>가격 차이 ${chg >= 0 ? "+" : "-"}${fmtPrice(Math.abs(r.b.p - r.a.p))}</small></div>
+      <div><b>두 점</b><small>시작 ${fmtBarTime(bars[ia].time)} · ${fmtPrice(r.a.p)}</small>
+        <small>끝 ${fmtBarTime(bars[ib].time)} · ${fmtPrice(r.b.p)}</small></div>
+      <div><b>기간</b><small>${n}봉 · ${fmtSpan(n * UNIT_SEC[state.unit])}</small></div>
+      <div><b>그 사이 봉</b><small>최고가 ${fmtPrice(hi)} · 최저가 ${fmtPrice(lo)}</small>
+        <small>최저 → 최고 ${fmtPct(hi / lo - 1)}</small>
+        <small class="dim">끝점에서 시작점으로 되돌아가려면 ${fmtPct(back)}</small></div>${r.live ? "" : hint}`;
+  }
+
   function refresh() {
     compute();
     redraw();
@@ -469,6 +550,7 @@ const Tools = (() => {
   function setTool(id) {
     state.tool = id; // 한 번에 하나만: 다른 도구를 켜면 이전 것은 꺼진다
     drawing = null;
+    measuring = null;
     renderLines();   // 이동평균선 숨기기/보이기
     renderControls();
     refresh();
@@ -498,6 +580,7 @@ const Tools = (() => {
     if (t.id === "tool-draw") { drawing = drawing ? null : {}; renderControls(); redraw(); }
     if (t.id === "tool-reset") { overrides.delete(key()); refresh(); }
     if (t.id === "tool-clear") { saveManual([]); refresh(); }
+    if (t.id === "ruler-clear") { clearRuler(); }
     if (t.dataset.del) { saveManual(loadManual().filter((m) => String(m.id) !== t.dataset.del)); refresh(); }
   });
 
@@ -517,7 +600,15 @@ const Tools = (() => {
 
   // 클릭은 브라우저에서 직접 받는다. (차트 라이브러리는 두 번째 점을 빨리 누르면
   // 더블클릭으로 보고 클릭을 버리기 때문)
+  function clearRuler() {
+    measuring = null;
+    const ov = overrides.get(key());
+    if (ov) delete ov.ruler;
+    refresh();
+  }
+
   chartEl.addEventListener("click", (e) => {
+    if (state.tool === "ruler" && !drawing) return rulerClick(e);
     if (!drawing) return;
     const { x, y } = localXY(e);
     if (x < 0 || x > chart.timeScale().width() || !inPricePane(y)) return;
@@ -531,7 +622,29 @@ const Tools = (() => {
     refresh();
   });
 
+  // 자: 첫 번째 클릭 = 시작점, 두 번째 = 끝점(고정), 세 번째 = 새로 시작
+  function rulerClick(e) {
+    const { x, y } = localXY(e);
+    if (dragged) { dragged = false; return; } // 끝점을 끈 뒤의 클릭
+    if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return; // 차트를 끌어 움직임
+    if (x < 0 || x > chart.timeScale().width() || !inPricePane(y)) return;
+    const pt = pointFrom(x, y);
+    if (!pt) return;
+    if (!measuring) { measuring = { a: pt }; refresh(); return; }
+    if (pt.t === measuring.a.t && pt.p === measuring.a.p) return;
+    const ov = overrides.get(key()) ?? {};
+    ov.ruler = { a: measuring.a, b: pt };
+    overrides.set(key(), ov);
+    measuring = null;
+    refresh();
+  }
+
   chart.subscribeCrosshairMove((param) => {
+    if (measuring && state.tool === "ruler") {
+      measuring.hover = param.point && inPricePane(param.point.y) ? pointFrom(param.point.x, param.point.y) : null;
+      refresh();
+      return;
+    }
     if (!drawing?.a) return;
     drawing.hover = param.point && inPricePane(param.point.y) ? { ...param.point } : null;
     redraw();
@@ -539,6 +652,7 @@ const Tools = (() => {
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && drawing) { drawing = null; renderControls(); redraw(); }
+    else if (e.key === "Escape" && state.tool === "ruler") clearRuler();
   });
 
   // 마우스 근처의 기준점 (자동 선 끝점, 직접 그은 선 끝점)
@@ -570,7 +684,9 @@ const Tools = (() => {
 
   // 차트가 화면을 끌어 움직이기 전에 먼저 가로챈다 (capture 단계)
   chartEl.addEventListener("pointerdown", (e) => {
-    if (!state.tool || drawing || e.button !== 0) return;
+    downAt = { x: e.clientX, y: e.clientY };
+    dragged = false;
+    if (!state.tool || drawing || measuring || e.button !== 0) return;
     const { x, y } = localXY(e);
     const hit = hitAnchor(x, y);
     if (!hit) return;
@@ -590,6 +706,7 @@ const Tools = (() => {
     const pt = pointFrom(x, y);
     if (!pt) return;
     chartEl.style.cursor = "grabbing";
+    dragged = true;
     if (drag.handle) { // ABC·엘리어트 점: 모든 점을 함께 고친 값으로 둔다 (도구별)
       const ov = overrides.get(key()) ?? {};
       const cur = Object.fromEntries(model.handles.map((h) => [h.id, { t: h.t, p: h.p }]));

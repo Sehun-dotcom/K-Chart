@@ -6,17 +6,20 @@ const RECO_FIELDS = [
   ["minValueEok", "24시간 거래대금 하한", "억 원", "both"],
   ["rsiMax", "15분·1시간 RSI 이 값 이상 제외", "", "rising"],
   ["maxGapPct", "1시간 MA50 이격 이 % 초과 제외", "%", "rising"],
-  ["volBoost", "가점: 1시간 거래량 20봉 평균의", "배 이상", "rising"],
-  ["breakoutBars", "가점: 1시간 종가가 앞선 N봉 최고가 돌파", "봉", "rising"],
-  ["zoneRoomPct", "가점: 위 매물대까지 여유", "% 이상", "rising"],
+  ["volBoost", "가점: 1시간 거래량 20봉 평균의", "배 이상", "rising,bt"],
+  ["breakoutBars", "가점: 1시간 종가가 앞선 N봉 최고가 돌파", "봉", "rising,bt"],
+  ["zoneRoomPct", "가점: 위 매물대까지 여유", "% 이상", "rising,bt"],
   ["osLow", "4시간 RSI 하한", "", "oversold"],
   ["osHigh", "4시간 RSI 상한", "", "oversold"],
   ["patternMaxAgo", "이 봉 수보다 오래전에 돌파한 패턴은 제외", "봉", "pattern"],
   ["krTopN", "코스피·코스닥 각각 시가총액 상위 (최대 100)", "종목", "krflow"],
   ["krMinRatio", "외국인·기관 각각 순매수가 그날 거래량의", "% 이상", "krflow"],
   ["krMinDays", "외국인·기관이 함께 순매수한 연속 일수", "일 이상", "krflow"],
+  ["btCoins", "검증: 거래대금 상위 코인 수", "개", "bt"],
+  ["btBars", "검증: 봉마다 받을 과거 봉 수", "개", "bt"],
+  ["btFeePct", "검증: 왕복 수수료", "%", "bt"],
 ];
-const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS };
+const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...Backtest.DEFAULTS };
 
 const MODE_DESC = {
   rising: "마감된 15분·1시간·4시간봉이 모두 종가 > MA50, MA50 상승 중, 종가 > VWMA100인 코인. "
@@ -27,13 +30,15 @@ const MODE_DESC = {
   krflow: "국내주식: 주도 섹터 후보(업종별 외국인+기관 순매수 합)와 외국인·기관이 함께 순매수하는 종목 (코스피·코스닥 시가총액 상위, ETF 제외). "
     + "순매수 수량이 그날 거래량에서 차지하는 비율과 함께 산 연속 일수로 봅니다. 연속 일수가 긴 순서. "
     + "데이터: 네이버 금융 (연기금 구분 없음, 기관 = 연기금 포함 합계).",
+  bt: "검증: 차트의 매수/매도 후보 규칙을 과거 봉에 그대로 돌려 4시간·24시간 뒤 결과를 봅니다. "
+    + "진입은 신호 봉 다음 봉 시가, 마감된 봉만. 아래 '붙인 조건'은 이 앱에 이미 있는 기준(가점·BTC 추세)을 하나씩 더했을 때입니다.",
 };
 const PATTERN_UNIT_NAMES = { "1h": "1시간", "4h": "4시간", "1d": "일" };
 
 const reco = {
   view: "chart",
   mode: store.get("recoMode", "rising"),
-  cfg: { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...store.get("recoCfg", {}) },
+  cfg: { ...RECO_DEFAULTS, ...store.get("recoCfg", {}) },
   krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
   running: null, // 진행 중인 검색 표시 (객체가 바뀌면 이전 검색은 중단)
   last: {},      // 모드별 마지막 결과
@@ -64,6 +69,7 @@ function renderReco() {
   $("reco-run").textContent = reco.running ? "검색 중지" : "검색 시작";
   renderForm();
 
+  if (reco.mode === "bt") { $("reco-btc").innerHTML = ""; Backtest.render(reco.cfg); return; }
   const r = reco.last[reco.mode];
   if (!r) {
     $("reco-btc").innerHTML = "";
@@ -275,7 +281,7 @@ setInterval(updatePerf, 5 * 60 * 1000);
 
 function renderForm() {
   $("reco-form").innerHTML = RECO_FIELDS
-    .filter(([, , , m]) => m === "both" || m === reco.mode)
+    .filter(([, , , m]) => m === "both" || m.split(",").includes(reco.mode))
     .map(([k, label, unit]) => `<label><span>${label}</span>
       <input type="number" step="any" name="${k}" value="${reco.cfg[k]}"> <small>${unit}</small></label>`)
     .join("") + `<button type="button" id="reco-reset">초기값으로</button>`;
@@ -298,6 +304,7 @@ $("reco-form").addEventListener("change", (e) => {
   if (!k || !Number.isFinite(v)) return;
   reco.cfg[k] = v;
   store.set("recoCfg", reco.cfg);
+  if (reco.mode === "bt") { Backtest.recalc(reco.cfg); Backtest.render(reco.cfg); } // 받은 봉으로 바로 다시 계산
 });
 
 $("reco-form").addEventListener("click", (e) => {
@@ -305,6 +312,7 @@ $("reco-form").addEventListener("click", (e) => {
   reco.cfg = { ...RECO_DEFAULTS };
   store.set("recoCfg", {});
   renderForm();
+  if (reco.mode === "bt") { Backtest.recalc(reco.cfg); Backtest.render(reco.cfg); }
 });
 
 $("reco-run").addEventListener("click", async () => {
@@ -321,7 +329,9 @@ $("reco-run").addEventListener("click", async () => {
       $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
     };
     const cancelled = () => reco.running !== token;
-    const result = mode === "krflow"
+    const result = mode === "bt"
+      ? await Backtest.run({ ...reco.cfg }, state.markets, progress, cancelled)
+      : mode === "krflow"
       ? await KrFlow.run({ ...reco.cfg }, progress, cancelled,
           (note) => { if (reco.running === token) $("reco-progress").textContent = note; })
       : await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets, progress, cancelled);
