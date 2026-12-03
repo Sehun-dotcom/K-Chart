@@ -24,6 +24,7 @@ const PRESETS = [
 ];
 const CHART_POLL_MS = 3000;  // 차트 마지막 봉 갱신 주기
 const LIST_POLL_MS = 10000;  // 코인 목록 현재가 갱신 주기
+const RETRY_MS = 5000;       // 조회 실패 시 다시 시도할 때까지
 
 // 설정과 즐겨찾기는 기기별로 저장한다 (동기화 없음).
 const store = {
@@ -204,7 +205,10 @@ async function loadChart() {
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}`);
   } catch (e) {
-    if (seq === state.seq) setStatus(e.message, true);
+    if (seq !== state.seq) return;
+    // 연결이 잠깐 끊겨도 멈춰 있지 않도록 잠시 뒤 스스로 다시 받는다.
+    setStatus(`${e.message} · ${RETRY_MS / 1000}초 뒤 다시 시도`, true);
+    setTimeout(() => { if (seq === state.seq) loadChart(); }, RETRY_MS);
   }
 }
 
@@ -326,11 +330,19 @@ function renderList() {
   }).join("");
 }
 
+async function loadMarkets() {
+  state.markets = await Api.getMarkets();
+  if (!state.markets.some((m) => m.market === state.market)) state.market = "KRW-BTC";
+  updateHeader();
+  renderList();
+}
+
 let listBusy = false;
 async function pollTickers() {
-  if (listBusy || document.hidden || !state.markets.length) return;
+  if (listBusy || document.hidden) return;
   listBusy = true;
   try {
+    if (!state.markets.length) await loadMarkets(); // 처음에 실패했으면 여기서 다시 받는다
     const rows = await Api.getTickers(state.markets.map((m) => m.market));
     for (const t of rows) state.tickers.set(t.market, t);
     renderList();
@@ -376,11 +388,9 @@ $("units").addEventListener("click", (e) => {
 async function start() {
   updateHeader();
   try {
-    state.markets = await Api.getMarkets();
-    if (!state.markets.some((m) => m.market === state.market)) state.market = "KRW-BTC";
-    renderList();
+    await loadMarkets();
   } catch (e) {
-    setStatus(e.message, true);
+    setStatus(`코인 목록: ${e.message}`, true); // 목록 갱신 주기에 다시 시도한다
   }
   await loadChart();
   await pollTickers();

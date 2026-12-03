@@ -4,6 +4,7 @@
 반드시 이 서버를 거쳐서 조회한다. 127.0.0.1에서만 접속한다.
 """
 import asyncio
+import logging
 from pathlib import Path
 
 import httpx
@@ -24,24 +25,41 @@ UNITS = {
 
 app = FastAPI()
 client = httpx.AsyncClient(
-    timeout=httpx.Timeout(10, connect=4),
+    timeout=httpx.Timeout(10, connect=3),
     headers={"Accept": "application/json"},
 )
 _lock = asyncio.Lock()  # 요청을 한 줄로 세워 제한 초과를 줄인다
+log = logging.getLogger("uvicorn.error")  # 실행 창에 보이도록 uvicorn 로그에 함께 쓴다
+TRIES = 6  # 이 PC는 서버를 켠 직후 약 10초 동안 업비트 연결이 시간 초과된다
+
+
+@app.on_event("startup")
+async def warm_up():
+    """서버가 켜지자마자 업비트 연결을 미리 열어 둔다 (첫 화면이 덜 기다리도록)."""
+    async def run():
+        try:
+            await upbit_get("market/all", {"isDetails": "false"})
+            log.info("Upbit connection ready")
+        except Exception as e:  # 실패해도 화면 요청 때 다시 시도한다
+            log.warning("Upbit warm-up failed: %s", e)
+    asyncio.create_task(run())
 
 
 async def upbit_get(path: str, params: dict):
     """업비트 GET. 429(요청 초과)나 연결 실패면 잠시 기다린 뒤 재시도."""
     async with _lock:
-        for attempt in range(4):
+        for attempt in range(1, TRIES + 1):
             try:
                 r = await client.get(f"{UPBIT}/{path}", params=params)
-            except httpx.TransportError:
-                # 가끔 첫 연결이 시간 초과된다. 다시 시도한다.
+            except httpx.TransportError as e:
+                # 이 PC의 네트워크에서 가끔 업비트 연결이 멈춘다. 다시 시도한다.
+                log.warning("Upbit connect failed (%s) %s - retry %d/%d",
+                            type(e).__name__, path, attempt, TRIES)
                 await asyncio.sleep(0.5)
                 continue
             if r.status_code == 429:
-                await asyncio.sleep(0.5 * (attempt + 1))
+                log.warning("Upbit rate limit (429) %s - retry %d/%d", path, attempt, TRIES)
+                await asyncio.sleep(0.5 * attempt)
                 continue
             await asyncio.sleep(0.11)  # 시세 조회는 초당 약 10회 제한
             if r.status_code != 200:
