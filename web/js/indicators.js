@@ -319,7 +319,7 @@ const Ind = (() => {
 
   // 가장 최근 ABC 1개: 확정된 스윙 점을 고점/저점이 번갈아 나오게 정리한 뒤 마지막 세 점.
   // (같은 종류가 연달아 나오면 더 높은 고점 / 더 낮은 저점 하나만 남긴다)
-  function abc(bars, n = 5) {
+  function altSwings(bars, n) {
     const alt = [];
     for (const s of swings(bars, n).filter((x) => x.confirmed)) {
       const last = alt.at(-1);
@@ -327,6 +327,11 @@ const Ind = (() => {
         if (s.type === "H" ? s.price >= last.price : s.price <= last.price) alt[alt.length - 1] = s;
       } else alt.push(s);
     }
+    return alt;
+  }
+
+  function abc(bars, n = 5) {
+    const alt = altSwings(bars, n);
     if (alt.length < 3) return { type: null, reason: "확정된 고점·저점이 3개 안 됨" };
     const pick = (end) => alt.slice(end - 3, end).map((s) => ({ i: s.i, p: s.price }));
     const latest = abcFrom(bars, ...pick(alt.length));
@@ -336,5 +341,98 @@ const Ind = (() => {
     return prev.type ? prev : latest;
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, lineAt, classifyPattern, chartPattern, abcFrom, abc };
+  // ---------- 엘리어트 파동 (13단계) ----------
+  // 점 0~5 = 상승(하락) 5파의 시작과 각 파동 끝, 그 뒤 최대 3점 = 조정 A, B, C.
+  // 기본 규칙 (하나라도 어긋나면 후보로 보여주지 않는다):
+  //  1) 2파는 1파 시작점(0)을 넘어 되돌리지 않는다.
+  //  2) 3파는 1, 3, 5파 중 가장 짧지 않다.
+  //  3) 4파는 1파 가격대와 겹치지 않는다 (4파 끝이 1파 끝을 넘지 않음).
+  // 점은 { i, p }. 반환: { type: null, reason, pts } 또는 { type: "elliott", dir, pts, len, ratio, abc }
+  const ELLIOTT_LABELS = ["0", "1", "2", "3", "4", "5", "A", "B", "C"];
+
+  function elliottFrom(bars, pts) {
+    const none = (reason) => ({ type: null, reason, pts });
+    if (pts.length < 6) return none("점이 6개 미만");
+    for (let k = 1; k < pts.length; k++) if (!(pts[k - 1].i < pts[k].i)) return none("점의 시간 순서가 맞지 않음");
+    const dir = pts[1].p > pts[0].p ? "up" : "down";
+    const s = dir === "up" ? 1 : -1;
+    // 홀수 번째(1, 3, 5파, B)는 추세 방향, 짝수 번째(2, 4파, A, C)는 반대 방향
+    for (let k = 1; k < pts.length; k++) {
+      const withTrend = s * (pts[k].p - pts[k - 1].p) > 0;
+      if (withTrend !== (k % 2 === 1)) return none(`${ELLIOTT_LABELS[k]} 점의 방향이 맞지 않음`);
+    }
+    const [p0, p1, p2, p3, p4, p5] = pts.map((q) => q.p);
+    const len = [Math.abs(p1 - p0), Math.abs(p3 - p2), Math.abs(p5 - p4)]; // 1, 3, 5파 길이
+    if (!(s * (p2 - p0) > 0)) return none("규칙 1 위반: 2파가 1파 시작점을 넘어 되돌림");
+    if (len[1] < len[0] && len[1] < len[2]) return none("규칙 2 위반: 3파가 1, 3, 5파 중 가장 짧음");
+    if (!(s * (p4 - p1) > 0)) return none("규칙 3 위반: 4파가 1파 가격대와 겹침");
+
+    const ratio = {
+      w2: Math.abs(p2 - p1) / len[0], // 2파 되돌림 (1파 대비)
+      w3: len[1] / len[0],            // 3파 길이 (1파 대비)
+      w4: Math.abs(p4 - p3) / len[1], // 4파 되돌림 (3파 대비)
+      w5: len[2] / len[0],            // 5파 길이 (1파 대비)
+    };
+    const [A, B, C] = pts.slice(6).map((q) => q.p);
+    const abcInfo = {
+      count: pts.length - 6,
+      a: A == null ? null : Math.abs(A - p5) / Math.abs(p5 - p0), // A파 되돌림 (1~5파 전체 대비)
+      b: B == null ? null : Math.abs(B - A) / Math.abs(A - p5),   // B파 되돌림 (A파 대비)
+      c: C == null ? null : Math.abs(C - B) / Math.abs(A - p5),   // C파 길이 (A파 대비)
+    };
+    return { type: "elliott", dir, pts, len, ratio, abc: abcInfo, next: elliottNext(bars, pts, s) };
+  }
+
+  // 다음 파동 예상 (마지막으로 확정된 점에 따라 하나). 모두 '후보'.
+  //  - 5파 끝 → A파: 1~5파 전체의 38.2 / 50 / 61.8% 되돌림
+  //  - A 끝 → B파: A파의 50 / 61.8% 되돌림
+  //  - B 끝 → C파: B에서 A파 길이의 0.618 / 1.0 / 1.618배
+  //  - C 끝 → 예상 없음 (조정 끝 후보)
+  //  무효 가격 = 5파 끝 (마감 봉 종가가 넘으면 조정 해석 무효, 5파 연장 가능성)
+  //  각 예상 가격에 닿았는지는 마지막 점 뒤 마감 봉의 고가/저가로 본다.
+  function elliottNext(bars, pts, s) {
+    const p0 = pts[0].p, p5 = pts[5].p;
+    const [A, B] = [pts[6]?.p, pts[7]?.p];
+    const count = pts.length - 6;
+    if (count >= 3) return null;
+    let wave, toward, targets;
+    if (count === 0) {
+      wave = "A"; toward = -s;
+      targets = [0.382, 0.5, 0.618].map((r) => ({ r, label: `전체의 ${(r * 100).toFixed(1)}% 되돌림`, p: p5 - s * Math.abs(p5 - p0) * r }));
+    } else if (count === 1) {
+      wave = "B"; toward = s;
+      targets = [0.5, 0.618].map((r) => ({ r, label: `A파의 ${(r * 100).toFixed(1)}% 되돌림`, p: A + s * Math.abs(p5 - A) * r }));
+    } else {
+      wave = "C"; toward = -s;
+      targets = [0.618, 1, 1.618].map((r) => ({ r, label: `A파 길이의 ${r}배`, p: B - s * Math.abs(p5 - A) * r }));
+    }
+    const from = pts.at(-1).i, lastClosed = bars.length - 2;
+    let invalidated = null;
+    for (let i = from + 1; i <= lastClosed; i++) {
+      const b = bars[i];
+      const ext = toward > 0 ? b.high : b.low;
+      for (const t of targets) if (t.hit == null && toward * (ext - t.p) >= 0) t.hit = i;
+      if (s * (b.close - p5) > 0) { invalidated = i; break; }
+    }
+    return { wave, from, targets, invalid: p5, invalidated };
+  }
+
+  // 가장 최근 후보 1개: 번갈아 나오는 확정 스윙 점에서 5파(점 6개)를 찾는다.
+  // 5파 뒤 점이 0~3개(A, B, C)인 경우만 '가장 최근 구조'로 보고, 뒤 점이 적은 것부터 시도한다.
+  function elliott(bars, n = 5) {
+    const alt = altSwings(bars, n).map((s) => ({ i: s.i, p: s.price }));
+    if (alt.length < 6) return { type: null, reason: "확정된 고점·저점이 6개 안 됨" };
+    let first = null;
+    for (let after = 0; after <= 3; after++) {
+      const e = alt.length - 1 - after; // 5파 끝 점
+      if (e < 5) break;
+      const r = elliottFrom(bars, alt.slice(e - 5));
+      if (r.type) return r;
+      first ??= r;
+    }
+    return { type: null, reason: `규칙에 맞는 후보 없음 (가장 최근 후보: ${first.reason})` };
+  }
+
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, lineAt, classifyPattern, chartPattern,
+    abcFrom, abc, ELLIOTT_LABELS, elliottFrom, elliott };
 })();

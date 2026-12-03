@@ -9,11 +9,12 @@ const TOOL_DEFS = [
   { id: "trend", name: "추세선", desc: "최근 확정 저점 2개를 이은 지지선, 고점 2개를 이은 저항선" },
   { id: "pattern", name: "차트 패턴", desc: "삼각형·웨지·플래그·박스 중 가장 최근 패턴 1개 (추세선 2개 + 돌파/무효/목표가)" },
   { id: "abc", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
+  { id: "elliott", name: "엘리어트 파동", desc: "기본 규칙 3개를 지키는 가장 최근 1-5파와 뒤따르는 A-B-C" },
 ];
 
 const Tools = (() => {
   const COLORS = { support: "#1e5bd8", resistance: "#d92b2b", manual: "#3a3f47",
-    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a", abc: "#6b4fd8" };
+    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a", abc: "#6b4fd8", wave: "#0e7c86" };
   const HIT_PX = 10;          // 기준점을 잡을 수 있는 거리
   const overrides = new Map(); // "코인|봉" -> { support: {a,b}, resistance: {a,b} } (끌어서 고친 자동 선)
   let model = { lines: [], points: [], info: null };
@@ -38,9 +39,10 @@ const Tools = (() => {
   // ---------- 계산 ----------
   function compute() {
     indexOf = new Map(state.bars.map((b, i) => [b.time, i]));
-    model = { lines: [], points: [], levels: [], handles: [], info: null, pattern: null, abc: null };
+    model = { lines: [], points: [], levels: [], handles: [], info: null, pattern: null, abc: null, wave: null };
     if (state.tool === "pattern" && state.bars.length >= 10) return computePattern();
     if (state.tool === "abc" && state.bars.length >= 10) return computeAbc();
+    if (state.tool === "elliott" && state.bars.length >= 10) return computeElliott();
     if (state.tool !== "trend" || state.bars.length < 10) return;
 
     const bars = state.bars;
@@ -123,14 +125,44 @@ const Tools = (() => {
     }
     model.abc = { ...res, edited: !!ov };
     if (!res.A || (!res.type && !ov)) return; // 해당 없음이면 그리지 않는다 (고치는 중이면 남긴다)
-    for (const k of ["A", "B", "C"]) {
+    ["A", "B", "C"].forEach((k, n) => {
       const q = res[k];
-      model.handles.push({ id: k, t: bars[q.i].time, p: q.p });
+      // 저점 글자는 아래, 고점 글자는 위 (상승 ABC는 A·C가 저점)
+      const low = (n !== 1) === (res.A.p < res.B.p);
+      model.handles.push({ id: k, label: k, color: COLORS.abc, low, t: bars[q.i].time, p: q.p });
       model.points.push({ t: bars[q.i].time, p: q.p, kind: "abc", confirmed: true });
-    }
+    });
     if (!res.type) return;
     model.levels.push({ p: res.t1, kind: "target" }, { p: res.t1618, kind: "target" }, { p: res.invalid, kind: "invalid" });
     model.levelFrom = res.C.i;
+  }
+
+  // 엘리어트 파동: 기본 규칙을 지키는 가장 최근 1-5파 (+ A-B-C). 점을 끌어 고치면 규칙을 다시 확인한다.
+  function computeElliott() {
+    const bars = state.bars;
+    const ov = (overrides.get(key()) ?? {}).elliott;
+    let res = Ind.elliott(bars, state.swingN);
+    if (ov) {
+      const pts = Object.keys(ov).sort((a, b) => Ind.ELLIOTT_LABELS.indexOf(a) - Ind.ELLIOTT_LABELS.indexOf(b))
+        .map((k) => ({ i: at(ov[k]), p: ov[k].p }));
+      res = pts.every((q) => q.i != null) ? Ind.elliottFrom(bars, pts) : { type: null, reason: "점이 불러온 봉 범위 밖", pts: null };
+    }
+    model.wave = { ...res, edited: !!ov };
+    if (!res.pts || (!res.type && !ov)) return; // 규칙에 맞는 후보가 없으면 그리지 않는다
+    const up = res.pts[1].p > res.pts[0].p;
+    res.pts.forEach((q, k) => {
+      const id = Ind.ELLIOTT_LABELS[k];
+      model.handles.push({ id, label: k === 0 ? "" : id, color: k <= 5 ? COLORS.wave : COLORS.abc,
+        low: (k % 2 === 0) === up, t: bars[q.i].time, p: q.p });
+      model.points.push({ t: bars[q.i].time, p: q.p, kind: k <= 5 ? "wave" : "abc", confirmed: true });
+    });
+    // 다음 파동 예상: 예상 가격(녹색)과 무효 가격(회색)을 마지막 점부터 오른쪽으로 짧은 점선
+    const nx = res.type && res.next;
+    if (nx) {
+      for (const t of nx.targets) model.levels.push({ p: t.p, kind: "target" });
+      model.levels.push({ p: nx.invalid, kind: "invalid" });
+      model.levelFrom = nx.from;
+    }
   }
 
   // ---------- 그리기 (프리미티브) ----------
@@ -178,33 +210,55 @@ const Tools = (() => {
     // 패턴 가격 선 (돌파/무효/목표가): 마지막 기준점부터 오른쪽으로 짧은 점선. 값은 패널에 글로.
     ctx.globalAlpha = 0.9;
     ctx.lineWidth = 1;
+    const offscreen = { top: [], bottom: [] }; // 화면 밖 가격 선 (가장자리에 화살표로만 알림)
     for (const lv of model.levels) {
       const p1 = xy(model.levelFrom, lv.p), p2 = xy(last + 6, lv.p);
       if (!p1 || !p2) continue;
+      if (p2.y < 0) { offscreen.top.push(lv); continue; }
+      if (p2.y > size.height) { offscreen.bottom.push(lv); continue; }
       ctx.strokeStyle = COLORS[lv.kind];
       ctx.setLineDash(lv.kind === "target" ? [6, 3] : [2, 3]);
       ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
     }
+    // 화살표 + 개수. 색은 선 종류별 (목표 녹색, 무효 회색 …). 값은 패널에 글로.
+    const ax = xy(last + 3, model.levels[0]?.p ?? 0)?.x;
+    if (ax != null) {
+      ctx.setLineDash([]);
+      ctx.font = "bold 11px 'Malgun Gothic', sans-serif";
+      ctx.textAlign = "left";
+      for (const [edge, list] of Object.entries(offscreen)) {
+        const kinds = [...new Set(list.map((l) => l.kind))];
+        kinds.forEach((kind, k) => {
+          const n = list.filter((l) => l.kind === kind).length;
+          const y = edge === "top" ? 6 + k * 14 : size.height - 6 - k * 14;
+          const dy = edge === "top" ? -1 : 1;
+          ctx.fillStyle = COLORS[kind];
+          ctx.beginPath(); // 위/아래를 가리키는 작은 삼각형
+          ctx.moveTo(ax - 5, y - dy * 4); ctx.lineTo(ax + 5, y - dy * 4); ctx.lineTo(ax, y + dy * 4); ctx.closePath();
+          ctx.fill();
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(n), ax + 8, y);
+        });
+      }
+    }
     ctx.lineWidth = 1.5;
     ctx.globalAlpha = 1;
-    // ABC: A-B-C를 잇는 선과 글자
-    if (model.handles.length === 3) {
+    // ABC, 엘리어트: 점을 차례로 잇는 선과 글자 (구간 색 = 끝 점의 색)
+    if (model.handles.length >= 2) {
       const cs = model.handles.map((h) => { const i = at(h); return i == null ? null : xy(i, h.p); });
       if (cs.every(Boolean)) {
-        ctx.strokeStyle = COLORS.abc;
         ctx.setLineDash([]);
-        ctx.beginPath(); ctx.moveTo(cs[0].x, cs[0].y);
-        for (const c of cs.slice(1)) ctx.lineTo(c.x, c.y);
-        ctx.stroke();
-        const up = model.abc?.dir === "up";
-        ctx.fillStyle = COLORS.abc;
+        for (let k = 1; k < cs.length; k++) {
+          ctx.strokeStyle = model.handles[k].color;
+          ctx.beginPath(); ctx.moveTo(cs[k - 1].x, cs[k - 1].y); ctx.lineTo(cs[k].x, cs[k].y); ctx.stroke();
+        }
         ctx.font = "bold 12px 'Malgun Gothic', sans-serif";
         ctx.textAlign = "center";
         model.handles.forEach((h, k) => {
-          // 저점 글자는 아래, 고점 글자는 위 (상승 ABC는 A·C가 저점)
-          const low = (k !== 1) === up;
-          ctx.textBaseline = low ? "top" : "bottom";
-          ctx.fillText(h.id, cs[k].x, cs[k].y + (low ? 8 : -8));
+          if (!h.label) return;
+          ctx.fillStyle = h.color;
+          ctx.textBaseline = h.low ? "top" : "bottom";
+          ctx.fillText(h.label, cs[k].x, cs[k].y + (h.low ? 8 : -8));
         });
       }
     }
@@ -285,6 +339,7 @@ const Tools = (() => {
     }
     if (state.tool === "pattern") { el.innerHTML = patternText(); return; }
     if (state.tool === "abc") { el.innerHTML = abcText(); return; }
+    if (state.tool === "elliott") { el.innerHTML = elliottText(); return; }
     if (state.tool !== "trend" || !model.info) { el.innerHTML = ""; return; }
     const { support, resistance, unconfirmed } = model.info;
     const unc = unconfirmed.map((s) => `<small>${s.type === "H" ? "고점" : "저점"} 후보 ${fmtBarTime(state.bars[s.i].time)}
@@ -359,6 +414,50 @@ const Tools = (() => {
         <small><i class="lv" style="background:${COLORS.invalid}"></i>무효 가격 (A) ${vs(r.invalid)}</small>
         <small class="dim">목표가 = C에서 AB 길이의 1.0배, 1.618배</small></div>
       <div><b>상태</b><small>${status}</small><small class="dim">무효는 마감 봉 종가, 도달은 ${r.dir === "up" ? "고가" : "저가"} 기준</small></div>${note}`;
+  }
+
+  function elliottText() {
+    const r = model.wave;
+    const note = `<small class="note">'후보'입니다. 매수/매도 신호가 아닙니다. 점을 끌어서 고칠 수 있고, 고치면 규칙을 다시 확인합니다.</small>`;
+    if (!r) return "";
+    const edited = r.edited ? ` <small class="edited">직접 고침</small>` : "";
+    if (!r.type) return `<div><b>해당 없음</b>${edited}<small>${r.reason ?? ""}</small></div>${note}`;
+    const bars = state.bars, L = Ind.ELLIOTT_LABELS;
+    const pct = (x) => `${(x * 100).toFixed(0)}%`;
+    const pts = r.pts.map((q, k) => `<small>${k === 0 ? "시작(0)" : `${L[k]}${k <= 5 ? "파 끝" : ""}`}
+      ${fmtBarTime(bars[q.i].time)} · ${fmtPrice(q.p)}</small>`).join("");
+    const a = r.abc;
+    const abcLine = a.count === 0 ? "<small>5파 뒤 확정된 조정 점이 아직 없음</small>"
+      : [a.a != null && `<small>A파 되돌림 ${pct(a.a)} (1~5파 전체 대비)</small>`,
+         a.b != null && `<small>B파 되돌림 ${pct(a.b)} (A파 대비)</small>`,
+         a.c != null && `<small>C파 길이 ${pct(a.c)} (A파 대비)</small>`].filter(Boolean).join("")
+        + (a.count < 3 ? `<small class="dim">${["A", "B", "C"][a.count]}파 진행 중일 수 있음</small>` : "");
+    return `<div><b>${r.dir === "up" ? "상승 5파" : "하락 5파"}</b> <small class="tag-c">후보</small>${edited}
+        <small>${a.count ? `조정 ${["A", "A-B", "A-B-C"][a.count - 1]}까지` : "5파까지"} 확정</small></div>
+      <div><b>점</b>${pts}</div>
+      <div><b>비율</b><small>2파 되돌림 ${pct(r.ratio.w2)} (1파 대비)</small>
+        <small>3파 길이 ${pct(r.ratio.w3)} (1파 대비)</small>
+        <small>4파 되돌림 ${pct(r.ratio.w4)} (3파 대비)</small>
+        <small>5파 길이 ${pct(r.ratio.w5)} (1파 대비)</small></div>
+      <div><b>규칙</b><small>✓ 2파가 1파 시작점을 넘지 않음</small>
+        <small>✓ 3파가 가장 짧지 않음 (1·3·5파 ${r.len.map(fmtPrice).join(" · ")})</small>
+        <small>✓ 4파가 1파 가격대와 겹치지 않음</small></div>
+      <div><b>조정</b>${abcLine}</div>${nextText(r)}${note}`;
+  }
+
+  function nextText(r) {
+    const nx = r.next;
+    if (!nx) return `<div><b>다음 예상</b><small>A-B-C 조정까지 끝난 후보. 새 파동이 확정되기를 기다리는 중</small></div>`;
+    const bars = state.bars, last = bars.length - 1, price = bars[last].close;
+    const vs = (p) => `${fmtPrice(p)} <span class="dim">(현재가에서 ${fmtPct(p / price - 1)})</span>`;
+    const name = { A: "A파 (5파 뒤 첫 조정)", B: "B파 (A파 되돌림)", C: "C파 (조정 마지막)" }[nx.wave];
+    const dirText = (nx.wave === "B") === (r.dir === "up") ? "오름" : "내림";
+    const rows = nx.targets.map((t) => `<small><i class="lv" style="background:${COLORS.target}"></i>${t.label} ${vs(t.p)}
+      ${t.hit != null ? ` <b>도달</b> ${last - t.hit}봉 전` : ""}</small>`).join("");
+    return `<div><b>다음 예상</b> ${name} · ${dirText} <small class="tag-c">후보</small>${rows}
+      <small><i class="lv" style="background:${COLORS.invalid}"></i>무효 가격 (5파 끝) ${vs(nx.invalid)}</small>
+      ${nx.invalidated != null ? `<small><b class="up">무효</b> · 5파 끝을 넘어 마감 ${last - nx.invalidated}봉 전 (5파 연장 가능성)</small>` : ""}
+      <small class="dim">도달은 마감 봉 ${dirText === "오름" ? "고가" : "저가"}, 무효는 마감 봉 종가 기준</small></div>`;
   }
 
   function refresh() {
@@ -491,10 +590,10 @@ const Tools = (() => {
     const pt = pointFrom(x, y);
     if (!pt) return;
     chartEl.style.cursor = "grabbing";
-    if (drag.handle) { // ABC 점: 세 점을 함께 고친 값으로 둔다
+    if (drag.handle) { // ABC·엘리어트 점: 모든 점을 함께 고친 값으로 둔다 (도구별)
       const ov = overrides.get(key()) ?? {};
       const cur = Object.fromEntries(model.handles.map((h) => [h.id, { t: h.t, p: h.p }]));
-      ov.abc = { ...cur, [drag.handle]: pt };
+      ov[state.tool] = { ...cur, [drag.handle]: pt };
       overrides.set(key(), ov);
       refresh();
       return;
