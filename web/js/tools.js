@@ -10,12 +10,16 @@ const TOOL_DEFS = [
   { id: "pattern", name: "차트 패턴", desc: "삼각형·웨지·플래그·박스 중 가장 최근 패턴 1개 (추세선 2개 + 돌파/무효/목표가)" },
   { id: "abc", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
   { id: "elliott", name: "엘리어트 파동", desc: "기본 규칙 3개를 지키는 가장 최근 1-5파와 뒤따르는 A-B-C" },
+  { id: "fib", name: "피보나치 되돌림", desc: "가장 최근 스윙 고점↔저점 구간의 38.2 / 50 / 61.8% 되돌림 가격 (두 점을 눌러 직접 찍기 가능)" },
   { id: "ruler", name: "자 (몇 % 움직였나)", desc: "가격 칸을 두 번 눌러 두 점 사이 변화율·가격 차이·봉 수·시간을 잰다", plain: true },
 ];
 
 const Tools = (() => {
   const COLORS = { support: "#1e5bd8", resistance: "#d92b2b", manual: "#3a3f47",
-    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a", abc: "#6b4fd8", wave: "#0e7c86" };
+    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a", abc: "#6b4fd8", wave: "#0e7c86", fib: "#c26a00" };
+  const FIB_RATIOS = [0.382, 0.5, 0.618];
+  const FIB_LOOKBACK = 200; // 피보나치 자동 구간은 최근 이 봉 수 안의 스윙에서만 (가장 최근 구조)
+  const MEASURE_TOOLS = ["ruler", "fib"]; // 두 번 눌러 두 점을 찍는 도구
   const HIT_PX = 10;          // 기준점을 잡을 수 있는 거리
   const overrides = new Map(); // "코인|봉" -> { support: {a,b}, resistance: {a,b} } (끌어서 고친 자동 선)
   let model = { lines: [], points: [], info: null };
@@ -48,6 +52,7 @@ const Tools = (() => {
     if (state.tool === "abc" && state.bars.length >= 10) return computeAbc();
     if (state.tool === "elliott" && state.bars.length >= 10) return computeElliott();
     if (state.tool === "ruler") return computeRuler();
+    if (state.tool === "fib") return computeFib();
     if (state.tool !== "trend" || state.bars.length < 10) return;
 
     const bars = state.bars;
@@ -183,6 +188,66 @@ const Tools = (() => {
     }
   }
 
+  // 피보나치 되돌림: 자동 구간 = 지금 진행 중인 큰 다리 1개 (후보).
+  //  - 최근 200봉 안의 확정 스윙만 본다
+  //  - 하락 다리: 그 뒤로 한 번도 넘지 않은 확정 스윙 고점 중 가장 앞의 것(= 다리의 꼭대기) → 그 뒤 최저가
+  //  - 상승 다리: 그 뒤로 한 번도 깨지지 않은 확정 스윙 저점 중 가장 앞의 것 → 그 뒤 최고가
+  //  - 둘 중 현재가가 0~100% 되돌림 안에 있는 것, 그중 움직임이 큰 것 (둘 다 아니면 큰 것)
+  //  - 끝점이 오른쪽 N봉 안이면 미확정. 두 번 눌러 직접 찍거나 끝점을 끌어 고칠 수 있다.
+  function autoFibLeg(bars, n) {
+    const last = bars.length - 1;
+    const alt = Ind.altSwings(bars, n);
+    const sufHi = [], sufLo = [];
+    for (let i = last, hi = -Infinity, lo = Infinity; i >= 0; i--) {
+      hi = Math.max(hi, bars[i].high); lo = Math.min(lo, bars[i].low);
+      sufHi[i] = hi; sufLo[i] = lo;
+    }
+    const legs = [];
+    for (const type of ["H", "L"]) {
+      const s = alt.find((x) => x.type === type && x.i < last && x.i >= last - FIB_LOOKBACK
+        && (type === "H" ? sufHi[x.i + 1] <= x.price : sufLo[x.i + 1] >= x.price));
+      if (!s) continue;
+      let ei = s.i + 1;
+      for (let i = s.i + 1; i <= last; i++) {
+        if (type === "H" ? bars[i].low <= bars[ei].low : bars[i].high >= bars[ei].high) ei = i;
+      }
+      const ep = type === "H" ? bars[ei].low : bars[ei].high;
+      const now = (bars[last].close - ep) / (s.price - ep);
+      legs.push({ s, ei, ep, size: Math.abs(s.price / ep - 1), inside: now >= 0 && now <= 1 });
+    }
+    if (!legs.length) return null;
+    legs.sort((x, y) => (y.inside - x.inside) || (y.size - x.size));
+    return legs[0];
+  }
+
+  function computeFib() {
+    const bars = state.bars, last = bars.length - 1;
+    const ov = (overrides.get(key()) ?? {}).fib;
+    let a, b, extending = false;
+    if (measuring) { a = measuring.a; b = measuring.hover ?? null; }
+    else if (ov) { a = ov.a; b = ov.b; }
+    else {
+      const leg = autoFibLeg(bars, state.swingN);
+      if (!leg) { model.fib = { reason: "기준이 될 확정 고점·저점이 없음" }; return; }
+      a = { t: bars[leg.s.i].time, p: leg.s.price };
+      b = { t: bars[leg.ei].time, p: leg.ep };
+      extending = leg.ei > last - state.swingN;
+    }
+    model.fib = { a, b, extending, live: !!measuring, edited: !!ov };
+    if (!b) return;
+    const ia = at(a), ib = at(b);
+    if (ia == null || ib == null || a.p === b.p) return;
+    for (const r of FIB_RATIOS) {
+      model.levels.push({ p: b.p + (a.p - b.p) * r, kind: "fib", label: (r * 100).toFixed(1).replace(".0", "") });
+    }
+    model.levelFrom = Math.min(ia, ib);
+    if (measuring) return;
+    for (const id of ["a", "b"]) {
+      model.handles.push({ id, label: "", color: COLORS.invalid, t: model.fib[id].t, p: model.fib[id].p });
+      model.points.push({ t: model.fib[id].t, p: model.fib[id].p, kind: "invalid", confirmed: true });
+    }
+  }
+
   // ---------- 그리기 (프리미티브) ----------
   const prim = {
     requestUpdate: null,
@@ -235,8 +300,15 @@ const Tools = (() => {
       if (p2.y < 0) { offscreen.top.push(lv); continue; }
       if (p2.y > size.height) { offscreen.bottom.push(lv); continue; }
       ctx.strokeStyle = COLORS[lv.kind];
-      ctx.setLineDash(lv.kind === "target" ? [6, 3] : [2, 3]);
+      ctx.setLineDash(lv.kind === "target" ? [6, 3] : lv.kind === "fib" ? [4, 3] : [2, 3]);
       ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      if (lv.label) { // 비율만 작게 (가격은 패널에)
+        ctx.fillStyle = COLORS[lv.kind];
+        ctx.font = "10px 'Malgun Gothic', sans-serif";
+        ctx.textAlign = "right"; // 선 오른쪽 끝(화면 안) 바로 위
+        ctx.textBaseline = "bottom";
+        ctx.fillText(lv.label, Math.min(p2.x, size.width) - 4, p2.y - 1);
+      }
     }
     // 화살표 + 개수. 색은 선 종류별 (목표 녹색, 무효 회색 …). 값은 패널에 글로.
     const ax = xy(last + 3, model.levels[0]?.p ?? 0)?.x;
@@ -392,6 +464,7 @@ const Tools = (() => {
     if (state.tool === "abc") { el.innerHTML = abcText(); return; }
     if (state.tool === "elliott") { el.innerHTML = elliottText(); return; }
     if (state.tool === "ruler") { el.innerHTML = rulerText(); return; }
+    if (state.tool === "fib") { el.innerHTML = fibText(); return; }
     if (state.tool !== "trend" || !model.info) { el.innerHTML = ""; return; }
     const { support, resistance, unconfirmed } = model.info;
     const unc = unconfirmed.map((s) => `<small>${s.type === "H" ? "고점" : "저점"} 후보 ${fmtBarTime(state.bars[s.i].time)}
@@ -541,6 +614,42 @@ const Tools = (() => {
         <small class="dim">끝점에서 시작점으로 되돌아가려면 ${fmtPct(back)}</small></div>${r.live ? "" : hint}`;
   }
 
+  function fibText() {
+    const r = model.fib;
+    const note = `<small class="note">'후보'입니다. 매수/매도 신호가 아닙니다. 끝점 원을 끌어 고치거나,
+      가격 칸을 두 번 눌러 새로 찍을 수 있습니다 (시작 → 끝, Esc 취소). [자동으로 되돌리기]로 원래대로.</small>`;
+    if (!r) return "";
+    if (r.reason) return `<div><b>해당 없음</b><small>${r.reason}</small></div>${note}`;
+    if (!r.b) return `<p class="hint">끝점을 누르세요 (Esc 취소)</p>${note}`;
+    const ia = at(r.a), ib = at(r.b);
+    if (ia == null || ib == null) return `<div><b>점이 불러온 봉 범위 밖</b></div>${note}`;
+    const bars = state.bars, last = bars.length - 1, price = bars[last].close;
+    const down = r.b.p < r.a.p; // 내린 구간이면 되돌림 = 반등 (위쪽 선이 저항 후보)
+    const vs = (p) => `${fmtPrice(p)} <span class="dim">(현재가에서 ${fmtPct(p / price - 1)})</span>`;
+    const from = Math.max(ia, ib);
+    const touched = (p) => { // 끝점 뒤 마감 봉이 처음 닿은 곳
+      for (let i = from + 1; i < last; i++) if (down ? bars[i].high >= p : bars[i].low <= p) return i;
+      return null;
+    };
+    const rows = FIB_RATIOS.map((x) => {
+      const p = r.b.p + (r.a.p - r.b.p) * x, hit = touched(p);
+      return `<small><i class="lv" style="background:${COLORS.fib}"></i>${(x * 100).toFixed(1)}% ${vs(p)}
+        ${hit != null ? ` · <b>닿음</b> ${last - hit}봉 전` : ""}</small>`;
+    }).join("");
+    const now = (price - r.b.p) / (r.a.p - r.b.p); // 지금 되돌림 비율
+    const nowText = now < 0 ? `끝점을 넘어 ${down ? "더 내림" : "더 오름"} (구간이 아직 진행 중일 수 있음)`
+      : now > 1 ? "시작점까지 넘게 되돌림 → 이 구간의 되돌림으로 보기 어려움"
+      : `${(now * 100).toFixed(1)}% 되돌림`;
+    return `<div><b>${down ? "내린 구간의 반등" : "오른 구간의 눌림"}</b> <small class="tag-c">후보</small>
+        ${r.edited ? `<small class="edited">직접 고침</small>` : ""}${r.live ? `<small class="dim">찍는 중 · 누르면 고정</small>` : ""}
+        <small>${down ? "되돌림 선 = 위쪽 저항 후보" : "되돌림 선 = 아래쪽 지지 후보"}</small></div>
+      <div><b>구간</b><small>시작 ${fmtBarTime(bars[ia].time)} · ${fmtPrice(r.a.p)}</small>
+        <small>끝 ${fmtBarTime(bars[ib].time)} · ${fmtPrice(r.b.p)}${r.extending ? " <span class=\"dim\">(오른쪽 봉이 덜 지나 미확정, 더 나아갈 수 있음)</span>" : ""}</small>
+        <small>움직임 ${fmtPct(r.b.p / r.a.p - 1)} · ${Math.abs(ib - ia)}봉</small></div>
+      <div><b>되돌림 가격</b>${rows}<small class="dim">닿음 = 끝점 뒤 마감 봉 ${down ? "고가" : "저가"} 기준</small></div>
+      <div><b>지금</b><small>${nowText}</small></div>${note}`;
+  }
+
   function refresh() {
     compute();
     redraw();
@@ -608,7 +717,7 @@ const Tools = (() => {
   }
 
   chartEl.addEventListener("click", (e) => {
-    if (state.tool === "ruler" && !drawing) return rulerClick(e);
+    if (MEASURE_TOOLS.includes(state.tool) && !drawing) return rulerClick(e);
     if (!drawing) return;
     const { x, y } = localXY(e);
     if (x < 0 || x > chart.timeScale().width() || !inPricePane(y)) return;
@@ -633,14 +742,14 @@ const Tools = (() => {
     if (!measuring) { measuring = { a: pt }; refresh(); return; }
     if (pt.t === measuring.a.t && pt.p === measuring.a.p) return;
     const ov = overrides.get(key()) ?? {};
-    ov.ruler = { a: measuring.a, b: pt };
+    ov[state.tool] = { a: measuring.a, b: pt };
     overrides.set(key(), ov);
     measuring = null;
     refresh();
   }
 
   chart.subscribeCrosshairMove((param) => {
-    if (measuring && state.tool === "ruler") {
+    if (measuring && MEASURE_TOOLS.includes(state.tool)) {
       measuring.hover = param.point && inPricePane(param.point.y) ? pointFrom(param.point.x, param.point.y) : null;
       refresh();
       return;
@@ -652,6 +761,7 @@ const Tools = (() => {
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && drawing) { drawing = null; renderControls(); redraw(); }
+    else if (e.key === "Escape" && measuring) { measuring = null; refresh(); }
     else if (e.key === "Escape" && state.tool === "ruler") clearRuler();
   });
 

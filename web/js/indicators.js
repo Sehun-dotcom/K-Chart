@@ -552,5 +552,5 @@ const Ind = (() => {
   }
 
   return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, atr, breakout, lineAt, classifyPattern, chartPattern,
-    abcFrom, abc, ELLIOTT_LABELS, elliottFrom, elliott };
+    abcFrom, abc, altSwings, ELLIOTT_LABELS, elliottFrom, elliott };
 })();
