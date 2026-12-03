@@ -165,6 +165,13 @@
 - [x] 1-1단계 (2026-12-03, 집 PC): 시험용 APK. 갤럭시 S24 Ultra(안드로이드 17)에서 확인
   - 업비트 응답 그룹 `candles`·`ticker` (origin 아님), 코인 목록·현재가 정상, 오류 로그 없음
   - 화면은 아직 PC 배치 그대로라 폰에서 차트가 잘 안 보임 → 7단계(폰 화면)에서 다듬는다
+- [x] 7단계 (2026-12-03): 폰 화면. 폭 768px 미만에서만 배치 변경 (`app.css` @media, `app.js` '폰 화면' 부분). PC 화면은 그대로
+  - 헤더: 탭·코인 이름 / 봉 버튼 4개(한 줄 가득) / 상태 줄. 나머지는 차트가 모두 차지
+  - 하단 버튼 [코인] [요약] [지표·도구] → 아래에서 올라오는 패널. 같은 버튼·바깥을 누르면 닫힘, 코인·프리셋을 고르면 닫힘
+  - 프리셋은 폰에서 '지표·도구' 패널 맨 위로 옮김 (DOM 이동). 처음 보이는 봉 수 PC 150 / 폰 70
+  - 버튼·목록 줄·체크 줄 높이 44px 이상. 추천 탭은 하단 버튼 숨김, 표는 옆으로 밀어서 봄
+  - `viewport-fit=cover`를 넣으면 안드로이드에서 화면이 상태 표시줄 밑으로 들어가므로 넣지 않는다
+  - 새 화면 코드를 폰에 넣으려면: `npx cap sync android` → 빌드 → `adb install -r`
   - 설치: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk` (`O:\android\platform-tools\adb.exe`)
   - Capacitor 9.0.0 (버전 고정, `package.json`), `capacitor.config.json` (appId `com.kchart.personal`, webDir `web`), `android/` 폴더
   - 폰 데이터: `api.js`가 `Capacitor.isNativePlatform()`이면 `CapacitorHttp`(네이티브)로 업비트 직접 조회. PC 서버와 같은 줄 세우기·0.11초 간격·429/연결 실패 6회 재시도

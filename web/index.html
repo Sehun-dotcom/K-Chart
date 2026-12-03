@@ -58,7 +58,8 @@
   <aside id="panel">
     <h3>현재 상태</h3>
     <div id="summary"></div>
-    <h3>지표</h3>
+    <div id="presets-slot"></div><!-- 폰: 헤더의 프리셋을 여기로 옮긴다 -->
+    <h3 id="h-ind">지표</h3>
     <div id="toggles"></div>
     <h3>매물대</h3>
     <label class="tg"><input type="checkbox" id="zone-on"> 위·아래 가장 가까운 강한 구간</label>
@@ -66,6 +67,14 @@
     <h3>분석 도구 <small>한 번에 하나</small></h3>
     <div id="tool-box"></div>
   </aside>
+
+  <!-- 폰 화면 전용: 하단 버튼으로 코인 목록 / 오른쪽 패널을 아래에서 올라오는 패널로 연다 -->
+  <div id="sheet-bg"></div>
+  <nav id="mbar">
+    <button data-sheet="coins">코인</button>
+    <button data-sheet="summary">요약</button>
+    <button data-sheet="tools">지표·도구</button>
+  </nav>
 
   <script src="vendor/lightweight-charts-5.3.0.js"></script>
   <script src="js/api.js"></script>

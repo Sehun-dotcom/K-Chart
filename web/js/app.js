@@ -269,7 +269,8 @@ async function loadChart() {
     setAllData(bars);
     renderLines();
     renderZones();
-    chart.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 3 });
+    const show = phone.matches ? 70 : 150; // 폰은 화면이 좁아 처음에 보이는 봉 수를 줄인다 (캔들이 잘 보이게)
+    chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${Api.groupNote()}`);
   } catch (e) {
     if (seq !== state.seq) return;
@@ -510,12 +511,45 @@ $("coins").addEventListener("click", (e) => {
     renderList();
     return;
   }
+  openSheet(null); // 폰: 코인을 고르면 목록 패널을 닫고 차트를 보여준다
   if (market === state.market) return;
   state.market = market;
   store.set("market", market);
   renderList();
   loadChart();
 });
+
+// ---------- 폰 화면 (폭 768px 미만) ----------
+// 차트가 대부분을 차지하고, 코인 목록·프리셋·지표·요약은 하단 버튼으로 여는 패널에 둔다.
+// 같은 화면 코드를 쓰고 배치만 바꾼다 (CSS @media + 아래 몇 줄).
+const phone = window.matchMedia("(max-width: 767px)");
+let sheet = null; // 열린 패널: "coins" | "summary" | "tools" | null
+
+function placePresets() {
+  // 폰에서는 헤더가 좁으므로 프리셋 버튼을 '지표·도구' 패널 안으로 옮긴다
+  if (phone.matches) $("presets-slot").appendChild($("presets"));
+  else $("units").after($("presets"));
+}
+
+function openSheet(name) {
+  sheet = name;
+  document.body.classList.toggle("sheet-coins", name === "coins");
+  document.body.classList.toggle("sheet-panel", name === "summary" || name === "tools");
+  for (const b of document.querySelectorAll("#mbar button")) b.classList.toggle("on", b.dataset.sheet === name);
+  const panel = $("panel");
+  if (name === "summary") panel.scrollTop = 0;
+  if (name === "tools") panel.scrollTop = $("presets-slot").offsetTop - 8;
+}
+
+$("mbar").addEventListener("click", (e) => {
+  const name = e.target.closest("button")?.dataset.sheet;
+  if (name) openSheet(sheet === name ? null : name); // 같은 버튼을 다시 누르면 닫힌다
+});
+$("sheet-bg").addEventListener("click", () => openSheet(null));
+$("tabs").addEventListener("click", () => openSheet(null));
+$("presets").addEventListener("click", () => { if (phone.matches) openSheet(null); }); // 프리셋을 바꾸면 차트를 보여준다
+phone.addEventListener("change", () => { placePresets(); openSheet(null); });
+placePresets();
 
 $("search").addEventListener("input", (e) => {
   state.query = e.target.value;

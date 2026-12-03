@@ -145,6 +145,62 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 #tool-text i.lv { display: inline-block; width: 10px; height: 2px; margin-right: 5px; vertical-align: middle; }
 #tool-text .x { border: 0; background: none; color: var(--up); padding: 0 4px; font-size: 11px; }
 
+/* 폰 화면 (세로, 폭 768px 미만). 규칙은 PC와 같고 배치만 다르다.
+   차트가 대부분을 차지하고, 코인 목록·프리셋·지표·요약은 하단 버튼으로 여는 패널에 둔다. 버튼 높이 44px 이상. */
+#mbar, #sheet-bg { display: none; }
+@media (max-width: 767px) {
+  html, body { height: 100%; overflow: hidden; }
+  body { flex-direction: column; height: 100dvh; }
+  #center { flex: 1; min-height: 0; }
+  #top { flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px; }
+  #market, #panel-btn { display: none; }
+  #name { font-size: 15px; }
+  #status { flex-basis: 100%; order: 3; margin-left: 0; font-size: 11px; }
+  #units { order: 2; flex-basis: 100%; margin-left: 0; gap: 4px; }
+  #units button { flex: 1; min-height: 44px; font-size: 14px; }
+  #tabs button { min-height: 44px; padding: 4px 12px; font-size: 14px; }
+
+  /* 하단 버튼 줄 */
+  #mbar { display: flex; flex-shrink: 0; border-top: 1px solid var(--line); background: var(--bg);
+    padding-bottom: env(safe-area-inset-bottom); }
+  #mbar button { flex: 1; min-height: 52px; border: 0; background: none; font-size: 14px; font-weight: 600;
+    color: var(--text-dim); }
+  #mbar button.on { color: var(--text); box-shadow: inset 0 3px 0 var(--text); }
+
+  /* 아래에서 올라오는 패널 (코인 목록, 오른쪽 패널) */
+  #side, #panel, body.panel-closed #panel { display: none; position: fixed; left: 0; right: 0;
+    bottom: calc(53px + env(safe-area-inset-bottom)); max-height: 72dvh; width: auto; z-index: 20;
+    background: var(--bg); border: 0; border-top: 1px solid var(--line-strong);
+    border-radius: 12px 12px 0 0; box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.12); }
+  body.sheet-coins #side { display: flex; height: 72dvh; }
+  body.sheet-panel #panel { display: block; overflow-y: auto; padding: 12px 16px 16px; }
+  body.sheet-coins #sheet-bg, body.sheet-panel #sheet-bg { display: block; position: fixed; inset: 0;
+    bottom: calc(53px + env(safe-area-inset-bottom)); background: rgba(0, 0, 0, 0.25); z-index: 10; }
+
+  /* 손가락으로 누르기 쉽게 44px 이상 */
+  #search { min-height: 44px; font-size: 15px; }
+  #coins li { height: 52px; font-size: 14px; }
+  #coins .star { min-width: 36px; min-height: 44px; font-size: 18px; }
+  #list-head, #coins li { grid-template-columns: 36px 1fr 100px 66px; }
+  #list-head { grid-template-columns: 1fr 100px 66px; padding-left: 48px; }
+  #toggles label, #panel .tg { min-height: 44px; font-size: 14px; }
+  #panel input[type="checkbox"] { width: 20px; height: 20px; }
+  #presets-slot #presets { margin: 4px 0 12px; padding: 0; border: 0; flex-wrap: wrap; gap: 6px; }
+  #presets-slot #presets button { flex: 1; min-height: 44px; font-size: 14px;
+    border-color: var(--line-strong); }
+  .tool-btns button, #tool-clear { min-height: 44px; padding: 4px 12px; font-size: 13px; }
+  #swing-n { min-height: 36px; width: 56px; font-size: 14px; }
+
+  /* 추천 탭: 표는 옆으로 밀어서 본다 */
+  body.view-reco #mbar { display: none; }
+  #reco { padding: 10px; }
+  .reco-bar { flex-wrap: wrap; }
+  #reco-modes { flex-wrap: wrap; }
+  #reco-modes button, #reco-run { min-height: 44px; }
+  #reco-result { overflow-x: auto; }
+  .reco-table { min-width: 640px; }
+}
+
 /* 현재 상태 요약 */
 #summary { font-size: 12px; line-height: 1.5; }
 #summary .big { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
