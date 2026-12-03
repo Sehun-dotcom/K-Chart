@@ -78,6 +78,12 @@ body.panel-closed #panel { display: none; }
 #sig-text > div { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
 #sig-text small { display: block; color: var(--text-dim); }
 #sig-text .note { margin-top: 4px; font-size: 11px; }
+#brk-text { margin-top: 6px; font-size: 12px; line-height: 1.4; }
+#brk-text .brk-head { font-weight: 700; margin-bottom: 4px; }
+.brk-rows > div { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
+.brk-rows small { display: block; color: var(--text-dim); font-size: 11px; }
+.brk-rows .dim { color: var(--text-dim); }
+#brk-text .note { display: block; margin-top: 4px; font-size: 11px; color: var(--text-dim); }
 
 /* 차트 / 추천 탭 */
 #tabs { display: flex; gap: 2px; margin-right: 6px; }

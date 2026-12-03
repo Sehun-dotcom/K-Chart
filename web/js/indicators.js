@@ -165,6 +165,65 @@ const Ind = (() => {
     return out;
   }
 
+  // ATR (평균 변동폭), Wilder 방식. TR = max(고가-저가, |고가-전 종가|, |저가-전 종가|)
+  function atr(bars, period = 14) {
+    const out = new Array(bars.length).fill(null);
+    if (bars.length <= period) return out;
+    const tr = bars.map((b, i) => (i === 0 ? b.high - b.low
+      : Math.max(b.high - b.low, Math.abs(b.high - bars[i - 1].close), Math.abs(b.low - bars[i - 1].close))));
+    let a = 0;
+    for (let i = 1; i <= period; i++) a += tr[i];
+    a /= period;
+    out[period] = a;
+    for (let i = period + 1; i < bars.length; i++) { a = (a * (period - 1) + tr[i]) / period; out[i] = a; }
+    return out;
+  }
+
+  // ---------- 시간대별 돌파 강도 ----------
+  // 한 시간대(봉 목록)에서 최근 돌파 1개와 그 강도. 마감된 봉만 (마지막 봉은 진행 중으로 제외).
+  //  돌파: 종가 > 직전 lookback봉 최고가 (위) / 종가 < 직전 lookback봉 최저가 (아래)
+  //  최근 recent봉 안의 가장 최근 돌파를 본다.
+  //  강도 (각 1점): 폭 ≥ ATR×0.5 / 거래량 ≥ 직전 lookback봉 평균×1.5 / 봉 위쪽(아래 이탈은 아래쪽) 30% 안에서 마감 /
+  //               그 뒤 지금까지 기준선 밖에 머무름 (진행 중 봉 종가 포함)
+  // 반환: { dir: null, ... 기준선까지 거리 } 또는 { dir: "up" | "down", ago, level, widthAtr, widthPct, volX, closePos, held, score, checks }
+  function breakout(bars, { lookback = 20, recent = 10, minAtr = 0.5, minVol = 1.5, pos = 0.3 } = {}) {
+    const last = bars.length - 2; // 마지막 마감 봉
+    if (last < lookback + 15) return { dir: null, reason: "봉 부족" };
+    const at = atr(bars, 14);
+    const range = (i) => {
+      let hi = -Infinity, lo = Infinity, vol = 0;
+      for (let k = i - lookback; k < i; k++) { hi = Math.max(hi, bars[k].high); lo = Math.min(lo, bars[k].low); vol += bars[k].volume; }
+      return { hi, lo, avgVol: vol / lookback };
+    };
+    for (let i = last; i > last - recent && i >= lookback; i--) {
+      const b = bars[i], r = range(i);
+      const dir = b.close > r.hi ? "up" : b.close < r.lo ? "down" : null;
+      if (!dir) continue;
+      const level = dir === "up" ? r.hi : r.lo;
+      const width = Math.abs(b.close - level);
+      const span = b.high - b.low;
+      const closePos = span > 0 ? (b.close - b.low) / span : 0.5; // 0 = 저가에서 마감, 1 = 고가에서 마감
+      let held = true;
+      for (let k = i + 1; k < bars.length; k++) {
+        if (dir === "up" ? bars[k].close <= level : bars[k].close >= level) { held = false; break; }
+      }
+      const checks = {
+        width: at[i] != null && width >= at[i] * minAtr,
+        volume: r.avgVol > 0 && b.volume / r.avgVol >= minVol,
+        close: dir === "up" ? closePos >= 1 - pos : closePos <= pos,
+        held,
+      };
+      return { dir, ago: bars.length - 1 - i, i, level, close: b.close,
+        widthAtr: at[i] ? width / at[i] : null, widthPct: width / level,
+        volX: r.avgVol > 0 ? b.volume / r.avgVol : null, closePos, held, checks,
+        score: Object.values(checks).filter(Boolean).length };
+    }
+    // 돌파 없음: 지금 종가에서 직전 lookback봉 고가/저가까지 거리
+    const r = range(last + 1);
+    const price = bars.at(-1).close;
+    return { dir: null, hi: r.hi, lo: r.lo, toHi: r.hi / price - 1, toLo: r.lo / price - 1 };
+  }
+
   // ---------- 매수/매도 후보 (타점) ----------
   // 이 앱의 기존 규칙을 봉 단위 신호로 옮긴 것. 모두 '후보'이며 매수/매도를 권하는 것이 아니다.
   // 마감된 봉만 본다 (마지막 봉은 진행 중이라 제외). 같은 봉에 여러 개가 나올 수 있다.
@@ -492,6 +551,6 @@ const Ind = (() => {
     return { type: null, reason: `규칙에 맞는 후보 없음 (가장 최근 후보: ${first.reason})` };
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, lineAt, classifyPattern, chartPattern,
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, atr, breakout, lineAt, classifyPattern, chartPattern,
     abcFrom, abc, ELLIOTT_LABELS, elliottFrom, elliott };
 })();

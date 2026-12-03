@@ -42,6 +42,7 @@ const state = {
   panelOpen: store.get("panelOpen", true),
   showZones: store.get("showZones", false), // 매물대 (기본 꺼짐)
   showSignals: store.get("showSignals", false), // 매수/매도 후보 화살표 (기본 꺼짐)
+  showBreakout: store.get("showBreakout", false), // 시간대별 돌파 강도 (기본 꺼짐)
   tool: null,                                    // 켜진 분석 도구 (한 번에 하나, 켤 때마다 기본 꺼짐)
   toolHideMA: store.get("toolHideMA", true),     // 도구가 켜져 있는 동안 이동평균선 숨기기
   swingN: store.get("swingN", 5),                // 스윙 판정 좌우 봉 수
@@ -271,6 +272,8 @@ async function loadChart() {
     setAllData(bars);
     renderLines();
     renderZones();
+    renderBreakouts();
+    loadBreakouts(); // 시간대별 돌파 강도 (켜져 있을 때만)
     const show = phone.matches ? 70 : 150; // 폰은 화면이 좁아 처음에 보이는 봉 수를 줄인다 (캔들이 잘 보이게)
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${Api.groupNote()}`);
@@ -479,6 +482,79 @@ function renderSignals() {
     + `<small class="note">마감된 봉 기준. 기존 규칙(상승 정렬·과매도·추격 방지)을 신호로 옮긴 '후보'이며 매수/매도 권유가 아닙니다.
         15분·1시간·4시간봉 후보는 추천 탭 '성과 기록'에 저장되어 4시간·24시간 뒤 결과가 쌓입니다.</small>`;
 }
+
+// ---------- 시간대별 돌파 강도 ----------
+// 지금 보는 코인의 15분·1시간·4시간·일봉에서 최근 돌파와 강도를 표로 (차트에는 그리지 않는다).
+// 판정은 Ind.breakout (indicators.js). 켜져 있을 때만 조회하고, 1분마다 다시 본다.
+const BRK_UNITS = ["15m", "1h", "4h", "1d"];
+const BRK_POLL_MS = 60000;
+let brk = { key: "", rows: null, at: null, busy: false };
+
+async function loadBreakouts() {
+  if (!state.showBreakout || brk.busy || document.hidden) return;
+  brk.busy = true;
+  const market = state.market;
+  try {
+    const rows = [];
+    for (const u of BRK_UNITS) {
+      // 지금 차트의 봉은 이미 있으므로 그대로 쓰고, 나머지 시간대만 받는다
+      const bars = u === state.unit && state.bars.length ? state.bars : await Api.getRecentCandles(market, u, 200);
+      rows.push({ unit: u, r: Ind.breakout(bars) });
+    }
+    if (market !== state.market) return; // 그새 코인이 바뀜
+    brk = { ...brk, key: market, rows, at: new Date() };
+  } catch (e) {
+    brk = { ...brk, key: market, rows: null, error: e.message };
+  } finally {
+    brk.busy = false;
+    renderBreakouts();
+  }
+}
+
+function renderBreakouts() {
+  const el = $("brk-text");
+  $("brk-on").checked = state.showBreakout;
+  if (!state.showBreakout) { el.innerHTML = ""; return; }
+  if (brk.key !== state.market || !brk.rows) {
+    el.innerHTML = `<small class="note">${brk.error && brk.key === state.market ? `조회 실패: ${brk.error}` : "불러오는 중…"}</small>`;
+    return;
+  }
+  const mark = (ok) => (ok ? "●" : "○");
+  const rows = brk.rows.map(({ unit, r }) => {
+    if (!r.dir) {
+      const live = r.toHi < 0 ? `<br><b class="up">진행 중인 봉은 이미 고가 위</b> (마감 전)`
+        : r.toLo > 0 ? `<br><b class="down">진행 중인 봉은 이미 저가 아래</b> (마감 전)` : "";
+      return `<div><b>${UNIT_NAMES[unit]}</b> <span class="dim">${r.reason ?? "돌파 없음"}</span>
+        ${r.reason ? "" : `<small>현재가에서 20봉 고가 ${fmtPct(r.toHi)} · 저가 ${fmtPct(r.toLo)}${live}</small>`}</div>`;
+    }
+    const c = r.checks;
+    const grade = r.score >= 3 ? "강" : r.score === 2 ? "중" : "약";
+    return `<div><b>${UNIT_NAMES[unit]}</b> <span class="${r.dir === "up" ? "up" : "down"}">${r.dir === "up" ? "▲ 위로 돌파" : "▼ 아래로 이탈"}</span>
+      · ${r.ago}봉 전 · <b>${grade}</b> ${r.score}/4
+      <small>${mark(c.width)} 폭 ${r.widthAtr == null ? "-" : `${r.widthAtr.toFixed(1)}ATR`} · ${mark(c.volume)} 거래 ${r.volX == null ? "-" : `${r.volX.toFixed(1)}배`}
+        · ${mark(c.close)} 마감 · ${mark(c.held)} 유지</small></div>`;
+  }).join("");
+  const ups = brk.rows.filter((x) => x.r.dir === "up").map((x) => UNIT_NAMES[x.unit]);
+  const downs = brk.rows.filter((x) => x.r.dir === "down").map((x) => UNIT_NAMES[x.unit]);
+  const head = ups.length && !downs.length ? `위로 돌파: ${ups.join("·")} (${ups.length}개 시간대)`
+    : downs.length && !ups.length ? `아래로 이탈: ${downs.join("·")} (${downs.length}개 시간대)`
+    : ups.length && downs.length ? `엇갈림: 위 ${ups.join("·")} / 아래 ${downs.join("·")}`
+    : "최근 10봉 안에 돌파한 시간대 없음";
+  el.innerHTML = `<div class="brk-head">${head}</div>
+    <div class="brk-rows">${rows}</div>
+    <small class="note">돌파 = 종가가 직전 20봉 고가 위/저가 아래에서 마감 (최근 10봉 안, 마감된 봉).
+      강도 1점씩: 폭 ATR 0.5배 이상 · 거래량 20봉 평균 1.5배 이상 · 봉 위(아래) 30% 안 마감 · 지금까지 유지.
+      ${brk.at ? `기준 ${nowTextOf(brk.at)}` : ""}</small>`;
+}
+const nowTextOf = (d) => d.toLocaleTimeString("ko-KR");
+
+$("brk-on").addEventListener("change", (e) => {
+  state.showBreakout = e.target.checked;
+  store.set("showBreakout", state.showBreakout);
+  renderBreakouts();
+  loadBreakouts();
+});
+setInterval(loadBreakouts, BRK_POLL_MS);
 
 $("sig-on").addEventListener("change", (e) => {
   state.showSignals = e.target.checked;
