@@ -13,6 +13,7 @@ const Scan = (() => {
     zoneRoomPct: 3,    // 가점: 1시간봉 기준 바로 위 매물대까지 이 % 이상 여유 (없으면 여유 있음)
     osLow: 25,         // 과매도 반등: 4시간 RSI 하한
     osHigh: 30,        // 과매도 반등: 4시간 RSI 상한
+    patternMaxAgo: 10, // 차트 패턴: 이 봉 수보다 오래전에 돌파한 패턴은 목록에서 뺀다
   };
 
   const UNITS = ["15m", "1h", "4h"];
@@ -115,6 +116,11 @@ const Scan = (() => {
     // 비트코인 4시간 추세 (경고용)
     const btc = btcTrend(unitState(await Api.getRecentCandles("KRW-BTC", "4h", 200)));
 
+    if (mode === "pattern") {
+      const r = await runPattern(cfg, targets, value, onProgress, isCancelled, addEx);
+      return r && { mode, ...r, excluded, btc, checked: targets.length, startedAt, finishedAt: new Date() };
+    }
+
     const units = mode === "rising" ? UNITS : ["4h"];
     const results = [];
     for (let i = 0; i < targets.length; i++) {
@@ -145,6 +151,36 @@ const Scan = (() => {
     onProgress(targets.length, targets.length, null);
     results.sort((a, b) => b.score - a.score || b.value24h - a.value24h);
     return { mode, results, excluded, btc, checked: targets.length, startedAt, finishedAt: new Date() };
+  }
+
+  // 차트 패턴 검색: 코인마다 1시간·4시간·일봉에서 가장 최근 패턴 1개씩 (Ind.chartPattern).
+  // 정렬: 최근 3봉 안에 돌파 → 아직 진행 중(꼭짓점 가까운 순) → 그보다 오래전 돌파.
+  const PATTERN_UNITS = ["1h", "4h", "1d"];
+  async function runPattern(cfg, targets, value, onProgress, isCancelled, addEx) {
+    const results = [];
+    for (let i = 0; i < targets.length; i++) {
+      if (isCancelled()) return null;
+      const m = targets[i];
+      onProgress(i, targets.length, m);
+      for (const u of PATTERN_UNITS) {
+        try {
+          const bars = await Api.getRecentCandles(m.market, u, 200);
+          const p = Ind.chartPattern(bars, cfg.swingN);
+          if (!p.type) continue;
+          const b = p.breakout;
+          if (b && b.ago > cfg.patternMaxAgo) { addEx("오래전 돌파"); continue; }
+          const rank = b ? (b.ago <= 3 ? 0 : 2) : 1;
+          results.push({ market: m.market, name: m.korean_name, unit: u, pattern: p, rank,
+            price: value.get(m.market).price, value24h: value.get(m.market).value24h });
+        } catch (e) {
+          addEx("조회 실패");
+        }
+      }
+    }
+    onProgress(targets.length, targets.length, null);
+    const near = (r) => r.pattern.breakout?.ago ?? r.pattern.remain ?? 999;
+    results.sort((a, b) => a.rank - b.rank || near(a) - near(b) || b.value24h - a.value24h);
+    return { results };
   }
 
   return { DEFAULTS, run };

@@ -11,13 +11,17 @@ const RECO_FIELDS = [
   ["zoneRoomPct", "가점: 위 매물대까지 여유", "% 이상", "rising"],
   ["osLow", "4시간 RSI 하한", "", "oversold"],
   ["osHigh", "4시간 RSI 상한", "", "oversold"],
+  ["patternMaxAgo", "이 봉 수보다 오래전에 돌파한 패턴은 제외", "봉", "pattern"],
 ];
 
 const MODE_DESC = {
   rising: "마감된 15분·1시간·4시간봉이 모두 종가 > MA50, MA50 상승 중, 종가 > VWMA100인 코인. "
     + "거래대금이 적거나, RSI 과열이거나, MA50에서 너무 벌어진 코인은 뺍니다. 점수 = 가점 개수.",
   oversold: "마감된 4시간봉 RSI가 정해진 구간(기본 25~30) 안에 있는 코인. RSI가 낮은 순서.",
+  pattern: "1시간·4시간·일봉에서 가장 최근 패턴(삼각형·웨지·플래그·박스)이 잡힌 코인. "
+    + "최근 3봉 안 돌파 → 진행 중(꼭짓점 가까운 순) → 그보다 앞서 돌파 순서. 스윙 판정 봉 수는 차트의 분석 도구 설정을 따릅니다.",
 };
+const PATTERN_UNIT_NAMES = { "1h": "1시간", "4h": "4시간", "1d": "일" };
 
 const reco = {
   view: "chart",
@@ -72,6 +76,8 @@ function renderReco() {
     return;
   }
 
+  if (r.mode === "pattern") { $("reco-result").innerHTML = head + patternTable(r.results); return; }
+
   const rows = r.results.map((c, i) => `<tr data-market="${c.market}">
       <td class="rank">${i + 1}</td>
       <td><b>${esc(c.name)}</b><small>${c.market.slice(4)}</small></td>
@@ -88,6 +94,33 @@ function renderReco() {
       <th>통과한 조건 / 가점</th><th>무효 가격</th></tr></thead>
     <tbody>${rows}</tbody></table>
     <p class="dim">후보는 상승을 보장하지 않습니다. 줄을 누르면 차트로 이동합니다.</p>`;
+}
+
+// 차트 패턴 결과 표: 패턴 이름, 봉, 돌파 여부, 무효 가격, 목표가
+function patternTable(results) {
+  const rows = results.map((c) => {
+    const p = c.pattern, b = p.breakout;
+    const brk = b
+      ? `<span class="${b.dir === "up" ? "up" : "down"}">${b.dir === "up" ? "위로 돌파" : "아래로 이탈"}</span><small>${b.ago}봉 전</small>`
+      : `<span>진행 중</span>${p.remain != null ? `<small>꼭짓점까지 ${p.remain}봉</small>` : ""}`;
+    const sc = p.scenarios.length === 1 ? p.scenarios[0] : null;
+    const price = (k) => (sc ? fmtPrice(sc[k])
+      : p.scenarios.map((s) => `<small>${s.dir === "up" ? "↑" : "↓"} ${fmtPrice(s[k])}</small>`).join(""));
+    return `<tr data-market="${c.market}" data-unit="${c.unit}" data-tool="pattern">
+      <td><b>${esc(c.name)}</b><small>${c.market.slice(4)}</small></td>
+      <td class="num">${fmtPrice(c.price)}</td>
+      <td><b>${p.name}</b><small>${{ up: "위로 돌파 예상", down: "아래로 이탈 예상", both: "방향 미정" }[p.bias]}</small></td>
+      <td>${PATTERN_UNIT_NAMES[c.unit]}</td>
+      <td>${brk}</td>
+      <td class="num">${price("invalid")}</td>
+      <td class="num">${price("target")}</td>
+    </tr>`;
+  }).join("");
+  return `<table class="reco-table">
+    <thead><tr><th>후보</th><th>현재가</th><th>패턴</th><th>봉</th><th>돌파 여부</th><th>무효 가격</th><th>목표가</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="dim">모두 '후보'이며 매수/매도 신호가 아닙니다. 방향 미정 패턴은 ↑위·↓아래 두 경우를 함께 적었습니다.
+      줄을 누르면 그 봉 차트로 이동해 패턴이 켜집니다.</p>`;
 }
 
 // ---------- 성과 기록 ----------
@@ -202,7 +235,7 @@ $("reco-run").addEventListener("click", async () => {
   const mode = reco.mode;
   renderReco();
   try {
-    const result = await Scan.run(mode, { ...reco.cfg }, state.markets,
+    const result = await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets,
       (done, total, m) => {
         if (reco.running !== token) return;
         $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name}` : `${total}개 조회 완료`;
@@ -210,8 +243,10 @@ $("reco-run").addEventListener("click", async () => {
       () => reco.running !== token);
     if (result) {
       reco.last[mode] = result;
-      const added = Perf.add(result, reco.cfg); // 성과 기록에 저장 (4시간 안 같은 추천은 건너뜀)
-      $("reco-progress").textContent += ` · 성과 기록 ${added}개 저장`;
+      if (mode !== "pattern") { // 성과 기록은 상승 정렬·과매도 반등 추천만 (9단계)
+        const added = Perf.add(result, reco.cfg); // 4시간 안 같은 추천은 건너뜀
+        $("reco-progress").textContent += ` · 성과 기록 ${added}개 저장`;
+      }
     }
   } catch (e) {
     $("reco-progress").textContent = `검색 실패: ${e.message}`;
@@ -225,12 +260,13 @@ $("reco-run").addEventListener("click", async () => {
 $("reco-result").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-market]");
   if (!tr) return;
-  const unit = (tr.dataset.mode ?? reco.mode) === "rising" ? "1h" : "4h";
+  const unit = tr.dataset.unit ?? ((tr.dataset.mode ?? reco.mode) === "rising" ? "1h" : "4h");
   state.market = tr.dataset.market;
   state.unit = unit;
   store.set("market", state.market);
   store.set("unit", unit);
   setView("chart");
+  if (tr.dataset.tool) Tools.setTool(tr.dataset.tool); // 차트 패턴 후보는 패턴 도구를 켠 채로 연다
   renderList();
   loadChart();
 });

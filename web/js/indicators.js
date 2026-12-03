@@ -165,5 +165,126 @@ const Ind = (() => {
     return out;
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings };
+  // ---------- 차트 패턴 (11단계) ----------
+  // 선은 { ia, pa, ib, pb }: 봉 위치 ia의 가격 pa와 ib의 가격 pb를 잇는 직선.
+  const lineAt = (L, i) => L.pa + ((L.pb - L.pa) * (i - L.ia)) / (L.ib - L.ia);
+
+  const PATTERN_NAMES = {
+    asc_tri: "상승 삼각형", desc_tri: "하락 삼각형", sym_tri: "대칭 삼각형",
+    rising_wedge: "상승 웨지(쐐기)", falling_wedge: "하락 웨지(쐐기)",
+    bull_flag: "상승 플래그(깃발)", bear_flag: "하락 플래그(깃발)", box: "박스(직사각형)",
+  };
+  // 보통 예상하는 돌파 방향. both = 방향 미정 (돌파하는 쪽을 따른다)
+  const PATTERN_BIAS = {
+    asc_tri: "up", desc_tri: "down", sym_tri: "both", rising_wedge: "down", falling_wedge: "up",
+    bull_flag: "up", bear_flag: "down", box: "both",
+  };
+
+  // 위 선(upper)과 아래 선(lower)의 모양으로 패턴을 판정한다.
+  //  - 기울기는 '패턴 높이 대비 얼마나 움직였나'로 본다. 25% 미만이면 평평.
+  //  - 폭이 20% 넘게 좁아지면 수렴(삼각형·웨지), 20% 안이면 평행(박스·플래그).
+  //  - 플래그는 시작 전 poleBars개 봉 안에 패턴 높이의 1.5배 이상 급하게 움직인 깃대가 있어야 한다.
+  //  - 마지막 봉은 진행 중으로 보고, 돌파 여부는 마감된 봉 종가로만 판단한다.
+  // 반환: { type: null, reason, upper, lower } 또는 { type, name, bias, dir, ... 가격들 }
+  function classifyPattern(bars, upper, lower, { poleBars = 30, flat = 0.25, conv = 0.8 } = {}) {
+    const none = (reason) => ({ type: null, reason, upper, lower });
+    const cur = bars.length - 1, lastClosed = cur - 1;
+    if (!(upper.ia < upper.ib && lower.ia < lower.ib)) return none("기준점 순서가 맞지 않음");
+    const s = Math.min(upper.ia, lower.ia), e = Math.max(upper.ib, lower.ib);
+    if (e - s < 6) return none("패턴이 너무 짧음");
+    const wS = lineAt(upper, s) - lineAt(lower, s), wE = lineAt(upper, e) - lineAt(lower, e);
+    if (!(wS > 0 && wE > 0)) return none("위 선이 아래 선보다 낮음");
+
+    // 시작~마지막 기준점 사이의 종가가 두 선 안(폭의 15% 여유)에 들어와야 한다
+    let outside = 0;
+    for (let i = s; i <= e; i++) {
+      const u = lineAt(upper, i), l = lineAt(lower, i), tol = 0.15 * Math.max(u - l, 0);
+      if (bars[i].close > u + tol || bars[i].close < l - tol) outside++;
+    }
+    if (outside > Math.max(2, (e - s + 1) * 0.1)) return none("가격이 두 선 밖으로 많이 벗어남");
+
+    const height = Math.max(wS, wE);
+    const du = (lineAt(upper, e) - lineAt(upper, s)) / height;
+    const dl = (lineAt(lower, e) - lineAt(lower, s)) / height;
+    const upFlat = Math.abs(du) < flat, loFlat = Math.abs(dl) < flat;
+    const ratio = wE / wS;
+
+    let type = null, pole = null;
+    if (upFlat && loFlat) type = "box";
+    else if (ratio < conv) {
+      if (upFlat && dl > 0) type = "asc_tri";
+      else if (loFlat && du < 0) type = "desc_tri";
+      else if (du < 0 && dl > 0) type = "sym_tri";
+      else if (du > 0 && dl > 0) type = "rising_wedge";
+      else if (du < 0 && dl < 0) type = "falling_wedge";
+    } else if (Math.abs(ratio - 1) <= 1 - conv) {
+      const from = Math.max(0, s - poleBars);
+      if (du < 0 && dl < 0) { // 아래로 기운 평행 채널 + 앞선 급상승 = 상승 플래그
+        let lo = Infinity;
+        for (let i = from; i < s; i++) lo = Math.min(lo, bars[i].low);
+        const len = lineAt(upper, s) - lo;
+        if (len >= 1.5 * height) { type = "bull_flag"; pole = len; }
+      } else if (du > 0 && dl > 0) { // 위로 기운 평행 채널 + 앞선 급하락 = 하락 플래그
+        let hi = -Infinity;
+        for (let i = from; i < s; i++) hi = Math.max(hi, bars[i].high);
+        const len = hi - lineAt(lower, s);
+        if (len >= 1.5 * height) { type = "bear_flag"; pole = len; }
+      }
+    }
+    if (!type) return none(ratio > 1 / conv ? "폭이 넓어지는 모양 (대상 아님)" : "대상 패턴과 모양이 맞지 않음");
+
+    // 꼭짓점: 두 선이 만나는 봉 위치 (수렴할 때만)
+    const apex = ratio < 1 ? s + (wS * (e - s)) / (wS - wE) : null;
+
+    // 돌파: 마지막 기준점 뒤 마감 봉 중 처음으로 선 밖에서 마감한 봉
+    let breakout = null;
+    for (let i = e + 1; i <= lastClosed; i++) {
+      if (apex != null && i >= apex) break;
+      const c = bars[i].close;
+      if (c > lineAt(upper, i)) { breakout = { dir: "up", i }; break; }
+      if (c < lineAt(lower, i)) { breakout = { dir: "down", i }; break; }
+    }
+    if (!breakout && apex != null && cur >= apex) return none("돌파 없이 꼭짓점을 지남");
+    if (breakout) Object.assign(breakout, { ago: cur - breakout.i, close: bars[breakout.i].close });
+
+    const bias = PATTERN_BIAS[type];
+    const dir = breakout?.dir ?? (bias === "both" ? null : bias);
+    const move = pole ?? height; // 목표가 거리: 패턴 높이 (플래그는 깃대 길이)
+    const at = breakout ? breakout.i : cur; // 돌파했으면 돌파한 봉 기준, 아니면 지금 기준
+    const scenario = (d) => {
+      const brk = d === "up" ? lineAt(upper, at) : lineAt(lower, at);
+      const inv = d === "up" ? lineAt(lower, at) : lineAt(upper, at);
+      return { dir: d, breakoutPrice: brk, invalid: inv, target: d === "up" ? brk + move : brk - move };
+    };
+    return {
+      type, name: PATTERN_NAMES[type], bias, dir, upper, lower, start: s, end: e,
+      height, pole, move, apex, remain: apex == null ? null : Math.max(0, Math.round(apex - cur)),
+      breakout,
+      upperNow: lineAt(upper, cur), lowerNow: lineAt(lower, cur),
+      scenarios: dir ? [scenario(dir)] : [scenario("up"), scenario("down")],
+    };
+  }
+
+  // 가장 최근 패턴 1개. 확정된 스윙 고점 2개로 위 선, 저점 2개로 아래 선을 긋고 판정한다.
+  // 가장 최근 점들부터 시도하고, 안 맞으면 한 점 더 앞의 점으로 조금 길게 다시 본다.
+  function chartPattern(bars, n = 5) {
+    const sw = swings(bars, n).filter((s) => s.confirmed);
+    const H = sw.filter((s) => s.type === "H"), L = sw.filter((s) => s.type === "L");
+    if (H.length < 2 || L.length < 2) return { type: null, reason: "확정된 고점·저점이 2개씩 안 됨" };
+    const mk = (a, b) => ({ ia: a.i, pa: a.price, ib: b.i, pb: b.price });
+    const tries = [[2, 2], [3, 2], [2, 3], [3, 3]];
+    let first = null;
+    for (const [h, l] of tries) {
+      if (H.length < h || L.length < l) continue;
+      const upper = mk(H.at(-h), H.at(-1)), lower = mk(L.at(-l), L.at(-1));
+      // 위 선과 아래 선이 같은 기간에 걸쳐 있어야 한다
+      if (Math.max(upper.ia, lower.ia) >= Math.min(upper.ib, lower.ib)) continue;
+      const r = classifyPattern(bars, upper, lower);
+      if (r.type) return r;
+      first ??= r;
+    }
+    return first ?? { type: null, reason: "고점 선과 저점 선의 기간이 겹치지 않음" };
+  }
+
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, lineAt, classifyPattern, chartPattern };
 })();

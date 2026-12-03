@@ -139,6 +139,10 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 #tool-text small.edited { display: inline; color: #b07800; font-weight: 600; }
 #tool-text .note { margin-top: 6px; font-size: 11px; }
 #tool-text .hint { color: var(--down); font-weight: 600; }
+#tool-text .dim { color: var(--text-dim); font-weight: 400; }
+#tool-text small.tag-c { display: inline; color: var(--text-dim); border: 1px solid var(--line-strong);
+  border-radius: 3px; padding: 0 4px; font-size: 10px; }
+#tool-text i.lv { display: inline-block; width: 10px; height: 2px; margin-right: 5px; vertical-align: middle; }
 #tool-text .x { border: 0; background: none; color: var(--up); padding: 0 4px; font-size: 11px; }
 
 /* 현재 상태 요약 */
