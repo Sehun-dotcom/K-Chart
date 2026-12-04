@@ -545,7 +545,7 @@ function renderSignals() {
   if (comboCtx.key !== key || Date.now() - comboCtx.at >= COMBO_MS) loadComboCtx();
   const ctx = comboCtx.key === key ? comboCtx.ctx : null;
   const cfg = typeof reco !== "undefined" ? reco.cfg : {};
-  const combo = ctx ? Ind.comboBreakout(bars, ctx, { volBoost: cfg.volBoost ?? 1.5, zoneRoomPct: cfg.zoneRoomPct ?? 3 }) : [];
+  const combo = ctx && !Api.isStable(state.market) ? Ind.comboBreakout(bars, ctx, { volBoost: cfg.volBoost ?? 1.5, zoneRoomPct: cfg.zoneRoomPct ?? 3 }) : [];
   const all = [...Ind.signals(bars), ...combo].sort((a, b) => a.i - b.i);
   const recent = all.slice(-SIG_SHOW);
   // 돌파 정렬은 드물게 나오므로 최근 6개 밖이어도 가장 최근 1개는 함께 보여 준다
@@ -580,6 +580,7 @@ function renderSignals() {
 
 // 돌파 정렬 설명: 조건과 지금 시장·상위 봉 상태, 판정 가능한 기간
 function comboNote(ctx, bars) {
+  if (Api.isStable(state.market)) return `<small class="note">★ 돌파 정렬: 가격이 달러·금에 묶인 코인이라 판정하지 않음</small>`;
   if (comboCtx.err && !ctx) return `<small class="note">★ 돌파 정렬: 시장 자료를 못 받음 (${comboCtx.err})</small>`;
   if (!ctx) return `<small class="note">★ 돌파 정렬: 시장 자료 받는 중…</small>`;
   const mt = Ind.trendState(ctx.mkt.bars), ht = ctx.htf ? Ind.trendState(ctx.htf.bars) : null;

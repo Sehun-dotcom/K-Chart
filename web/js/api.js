@@ -696,9 +696,13 @@ const Api = (() => {
     return wd >= 1 && wd <= 5 && m >= 9 * 60 && m <= 15 * 60 + 40;
   }
 
+  // 가격이 달러·금에 묶인 코인 (돌파 후보에서 뺀다). 업비트 KRW 마켓 기준 (2026-12-04)
+  const STABLE = new Set(["USDT", "USDC", "USDS", "USDE", "USDG", "USD1", "RLUSD", "PYUSD", "EURC", "XAUT"]);
+  const isStable = (market) => market.startsWith("KRW-") && STABLE.has(market.slice(4));
+
   // 차트용 time(한국 시간을 UTC처럼 넣은 초)을 실제 시각(ms)으로
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

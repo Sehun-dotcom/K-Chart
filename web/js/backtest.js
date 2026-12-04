@@ -192,7 +192,7 @@ const Backtest = (() => {
         const btcIdx = new Map(btcBars.map((b, i) => [b.time, i]));
         const vols = bars.map((b) => b.volume);
         // 돌파 정렬: 차트와 같은 계산 (시장 = BTC 4시간 / 지수 일봉, 상위 봉 = 4시간 / 주봉, 상위 봉이 자기 자신이면 해당 없음)
-        const combo = Ind.comboBreakout(bars, { unitLen: len, mkt: bt ? { bars: bt.bars, len: P.benchLen } : null,
+        const combo = Api.isStable(coin.market) ? [] : Ind.comboBreakout(bars, { unitLen: len, mkt: bt ? { bars: bt.bars, len: P.benchLen } : null,
           htf: htf ? { bars: htf.bars, len: P.htfLen } : (u === P.htfUnit ? null : undefined) }, { volBoost: cfg.volBoost, zoneRoomPct: cfg.zoneRoomPct });
         for (const s of [...Ind.signals(bars), ...Ind.candidateSignals(bars), ...combo]) {
           const e = s.i + 1;
