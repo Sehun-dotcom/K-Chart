@@ -52,8 +52,23 @@ const reco = {
   krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
   themeOpen: null, // 테마: 펼쳐 본 테마 이름
   running: null, // 진행 중인 검색 표시 (객체가 바뀌면 이전 검색은 중단)
-  last: {},      // 모드별 마지막 결과
+  last: {},      // 모드별 마지막 결과 (기기에 저장, 다시 켜도 남음)
 };
+
+// 모드별 마지막 검색 결과를 기기에 저장한다 (새로고침·앱 재시작 뒤에도 그대로 보이게).
+// 검증(bt)은 받은 봉이 커서 저장하지 않는다. 성과 기록은 따로 저장된다.
+const SAVE_MODES = ["rising", "oversold", "pattern", "theme", "krflow", "strise"];
+for (const m of SAVE_MODES) {
+  const r = store.get(`recoLast_${m}`, null);
+  if (!r) continue;
+  r.startedAt = new Date(r.startedAt);
+  r.finishedAt = new Date(r.finishedAt);
+  r.saved = true;
+  reco.last[m] = r;
+}
+function saveResult(mode, r) {
+  try { store.set(`recoLast_${mode}`, r); return true; } catch { return false; } // 저장 공간이 부족하면 이번 결과만 못 남김
+}
 
 // ---------- 탭 전환 ----------
 function setView(view) {
@@ -69,7 +84,9 @@ $("tabs").addEventListener("click", (e) => {
 });
 
 // ---------- 화면 그리기 ----------
-const fmtTime = (d) => d.toLocaleTimeString("ko-KR");
+// 오늘이면 시각만, 지난 날이면 날짜도 (저장된 결과)
+const fmtTime = (d) => (d.toDateString() === new Date().toDateString() ? "" : `${d.getMonth() + 1}/${d.getDate()} `)
+  + d.toLocaleTimeString("ko-KR");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function renderReco() {
@@ -96,7 +113,7 @@ function renderReco() {
 
   const ex = Object.entries(r.excluded).map(([k, v]) => `${k} ${v}`).join(" · ");
   const head = `<p class="dim">기준 ${fmtTime(r.finishedAt)} (시작 ${fmtTime(r.startedAt)}) · 조회 ${r.checked}개
-    ${ex ? ` · 제외: ${ex}` : ""}</p>`;
+    ${ex ? ` · 제외: ${ex}` : ""}${r.saved ? ` · <b>저장된 결과</b> (새로 보려면 '검색 시작')` : ""}</p>`;
 
   if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen); return; }
   if (r.mode === "krflow") {
@@ -355,6 +372,7 @@ $("reco-run").addEventListener("click", async () => {
       : await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets, progress, cancelled);
     if (result) {
       reco.last[mode] = result;
+      if (SAVE_MODES.includes(mode) && !saveResult(mode, result)) $("reco-progress").textContent += " · 결과 저장 실패 (저장 공간 부족)";
       if (mode === "rising" || mode === "oversold") { // 성과 기록은 상승 정렬·과매도 반등 추천만 (9단계)
         const added = Perf.add(result, reco.cfg); // 4시간 안 같은 추천은 건너뜀
         $("reco-progress").textContent += ` · 성과 기록 ${added}개 저장`;
