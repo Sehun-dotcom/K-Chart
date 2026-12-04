@@ -105,12 +105,12 @@ naver = httpx.AsyncClient(timeout=httpx.Timeout(10, connect=3),
                           headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
 
 
-async def naver_get(path: str, params: dict):
+async def naver_get(path: str, params: dict, base: str = NAVER):
     """네이버 GET. 한 줄로 세우고 0.05초 간격, 실패하면 3번까지 재시도."""
     async with _naver_lock:
         for attempt in range(1, 4):
             try:
-                r = await naver.get(f"{NAVER}/{path}", params=params)
+                r = await naver.get(f"{base}/{path}", params=params)
             except httpx.TransportError as e:
                 log.warning("Naver connect failed (%s) %s - retry %d/3", type(e).__name__, path, attempt)
                 await asyncio.sleep(0.5)
@@ -148,6 +148,30 @@ async def kr_industry(no: int = Query(..., ge=1, le=9999), page: int = Query(1, 
 async def kr_trend(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$"), size: int = Query(20, ge=1, le=60)):
     """종목의 날짜별 외국인·기관·개인 순매수 수량 (최신 날짜가 먼저)."""
     return await naver_get(f"stock/{code}/trend", {"pageSize": size})
+
+
+NAVER_CHART = "https://api.stock.naver.com/chart/domestic/item"
+NAVER_AC = "https://ac.stock.naver.com"
+
+
+@app.get("/api/kr/candles")
+async def kr_candles(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$"),
+                     unit: str = Query("day", pattern=r"^(day|week|month|minute|minute60)$"),
+                     start: str = Query(..., pattern=r"^[0-9]{12}$"), end: str = Query(..., pattern=r"^[0-9]{12}$")):
+    """종목 봉 (수정주가, 오래된 것 -> 최신). start/end = YYYYMMDDHHmm (한국 시간)."""
+    return await naver_get(f"{code}/{unit}", {"startDateTime": start, "endDateTime": end}, base=NAVER_CHART)
+
+
+@app.get("/api/kr/search")
+async def kr_search(q: str = Query(..., min_length=1, max_length=30)):
+    """종목 이름·코드 검색 (네이버 자동완성)."""
+    return await naver_get("ac", {"q": q, "target": "stock"}, base=NAVER_AC)
+
+
+@app.get("/api/kr/basic")
+async def kr_basic(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$")):
+    """종목 현재가·등락률·장 상태."""
+    return await naver_get(f"stock/{code}/basic", {})
 
 
 @app.middleware("http")

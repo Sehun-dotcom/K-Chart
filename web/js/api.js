@@ -76,6 +76,10 @@ const Api = (() => {
   function naverNative(path, params) {
     const N = "https://m.stock.naver.com/api";
     const [url, q] = {
+      "kr/candles": () => [`https://api.stock.naver.com/chart/domestic/item/${params.code}/${params.unit ?? "day"}`,
+        { startDateTime: params.start, endDateTime: params.end }],
+      "kr/search": () => ["https://ac.stock.naver.com/ac", { q: params.q, target: "stock" }],
+      "kr/basic": () => [`${N}/stock/${params.code}/basic`, {}],
       "kr/stocks": () => [`${N}/stocks/marketValue/${params.market}`, { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }],
       "kr/trend": () => [`${N}/stock/${params.code}/trend`, { pageSize: String(params.size ?? 20) }],
       "kr/industries": () => [`${N}/stocks/industry`, { page: "1", pageSize: "100" }],
@@ -124,6 +128,7 @@ const Api = (() => {
 
   // 최근 count개(200 이하). 결과는 오래된 것 -> 최신 순.
   async function getRecentCandles(market, unit, count) {
+    if (isStock(market)) return krCandles(market, unit, count);
     const page = await get("candles", { market, unit, count: String(count) });
     return page.map(toBar).sort((a, b) => a.time - b.time);
   }
@@ -137,6 +142,7 @@ const Api = (() => {
 
   // total개를 200개씩 나눠 받아 이어 붙인다. 결과는 오래된 것 -> 최신 순.
   async function getCandles(market, unit, total = 600) {
+    if (isStock(market)) return krCandles(market, unit, total);
     const byTime = new Map();
     let to = null;
     while (byTime.size < total) {
@@ -217,9 +223,50 @@ const Api = (() => {
     return codes;
   }
 
+  // ---------- 국내주식 차트 (네이버, 수정주가) ----------
+  // 주식은 market을 "KRX-005930"처럼 쓴다 (코인 "KRW-BTC"와 같은 모양이라 화면 코드를 그대로 쓴다).
+  const isStock = (market) => market.startsWith("KRX-");
+  const ymd = (d) => `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+  const kstNow = () => new Date(Date.now() + 9 * 3600 * 1000); // 한국 시간을 UTC 필드로 읽는다
+
+  // 일봉 count개 (한 번에 받는다. 휴장일이 있어 달력 날짜는 넉넉히). 결과는 오래된 것 -> 최신, 오늘 봉(장중이면 진행 중) 포함.
+  async function krCandles(market, unit, count) {
+    if (unit !== "1d") throw new Error(`주식은 아직 일봉만 됩니다 (${unit})`);
+    const now = kstNow();
+    const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
+    const rows = await get("kr/candles", { code: market.slice(4), unit: "day", start: `${ymd(from)}0000`, end: `${ymd(now)}2359` });
+    return rows.map((r) => {
+      const d = r.localDate; // "20261204"
+      // 코인 일봉과 같이 '그날 09:00 (한국 시간)'을 봉 시각으로 둔다
+      const time = Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), 9) / 1000;
+      return { time, open: r.openPrice, high: r.highPrice, low: r.lowPrice, close: r.closePrice,
+        volume: r.accumulatedTradingVolume, value: r.closePrice * r.accumulatedTradingVolume }; // 거래대금은 대략값
+    }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time).slice(-count);
+  }
+
+  // 종목 검색 (이름·코드, 코스피·코스닥만): [{ market, korean_name, kr }]
+  async function searchKr(q) {
+    const j = await get("kr/search", { q });
+    return (j.items ?? []).filter((x) => x.nationCode === "KOR" && (x.typeCode === "KOSPI" || x.typeCode === "KOSDAQ"))
+      .map((x) => ({ market: `KRX-${x.code}`, korean_name: x.name, kr: x.typeCode }));
+  }
+
+  // 종목 하나의 현재가·등락률 (목록에 없는 종목용)
+  async function getKrBasic(market) {
+    const j = await get("kr/basic", { code: market.slice(4) });
+    return { market, name: j.stockName, price: num(j.closePrice), changeRate: num(j.fluctuationsRatio) / 100,
+      marketStatus: j.marketStatus, kr: j.sosok === "1" ? "KOSDAQ" : "KOSPI" };
+  }
+
+  // 장중인지 (평일 09:00~15:40 한국 시간, 휴장일은 따지지 않음)
+  function krMarketOpen() {
+    const d = kstNow(), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes();
+    return wd >= 1 && wd <= 5 && m >= 9 * 60 && m <= 15 * 60 + 40;
+  }
+
   // 차트용 time(한국 시간을 UTC처럼 넣은 초)을 실제 시각(ms)으로
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen };
 })();

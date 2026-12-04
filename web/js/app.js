@@ -47,6 +47,10 @@ const state = {
   toolHideMA: store.get("toolHideMA", true),     // 도구가 켜져 있는 동안 이동평균선 숨기기
   swingN: store.get("swingN", 5),                // 스윙 판정 좌우 봉 수
   zoneResult: { above: null, below: null },
+  asset: store.get("asset", "coin"), // 왼쪽 목록: "coin" | "stock"
+  stocks: [],           // 주식 목록 (코스피·코스닥 시가총액 상위) [{ market: "KRX-005930", korean_name, kr }]
+  stockInfo: new Map(Object.entries(store.get("stockInfo", {}))), // 즐겨찾기·검색으로 연 종목 이름 (기기별)
+  searchResults: [],    // 주식 검색 결과 (네이버)
   markets: [],          // [{ market, korean_name, english_name }]
   tickers: new Map(),   // market -> { price, changeRate, value24h }
   query: "",
@@ -55,6 +59,19 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const isStock = (m = state.market) => Api.isStock(m);
+// 코인·주식 공통: 이름 등 정보
+function marketInfo(m) {
+  if (!isStock(m)) return state.markets.find((x) => x.market === m);
+  return state.stocks.find((x) => x.market === m) ?? state.searchResults.find((x) => x.market === m) ?? state.stockInfo.get(m);
+}
+const marketName = (m) => marketInfo(m)?.korean_name ?? m;
+function rememberStock(m) { // 목록 밖 종목도 이름이 보이도록 저장
+  const info = marketInfo(m);
+  if (!isStock(m) || !info) return;
+  state.stockInfo.set(m, { market: m, korean_name: info.korean_name, kr: info.kr });
+  store.set("stockInfo", Object.fromEntries(state.stockInfo));
+}
 const statusEl = $("status");
 
 // ---------- 차트 ----------
@@ -276,7 +293,8 @@ async function loadChart() {
     loadBreakouts(); // 시간대별 돌파 강도 (켜져 있을 때만)
     const show = phone.matches ? 70 : 150; // 폰은 화면이 좁아 처음에 보이는 봉 수를 줄인다 (캔들이 잘 보이게)
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
-    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${Api.groupNote()}`);
+    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${isStock(market) ? " · 네이버 (수정주가)" : Api.groupNote()}`);
+    if (isStock(market)) loadStockBasic(market);
   } catch (e) {
     if (seq !== state.seq) return;
     // 연결이 잠깐 끊겨도 멈춰 있지 않도록 잠시 뒤 스스로 다시 받는다.
@@ -287,8 +305,13 @@ async function loadChart() {
 
 // 최근 봉 2개만 받아 마지막 봉을 고치거나 새 봉을 붙인다.
 let chartBusy = false;
+let lastStockPoll = 0;
 async function pollChart() {
   if (chartBusy || document.hidden || !state.bars.length) return;
+  if (isStock()) { // 주식: 장중에만, 10초마다
+    if (!Api.krMarketOpen() || Date.now() - lastStockPoll < 10000) return;
+    lastStockPoll = Date.now();
+  }
   chartBusy = true;
   const seq = state.seq;
   try {
@@ -310,9 +333,10 @@ async function pollChart() {
 }
 
 function updateHeader() {
-  const m = state.markets.find((x) => x.market === state.market);
+  const m = marketInfo(state.market);
   $("name").textContent = m ? m.korean_name : state.market;
-  $("market").textContent = state.market;
+  $("market").textContent = isStock() ? `${state.market.slice(4)}${m?.kr ? ` · ${m.kr === "KOSDAQ" ? "코스닥" : "코스피"}` : ""}` : state.market;
+  document.body.classList.toggle("stock", isStock()); // 주식은 일봉만 (봉 버튼 숨김)
   for (const b of document.querySelectorAll("#units button")) {
     b.classList.toggle("on", b.dataset.unit === state.unit);
   }
@@ -321,7 +345,7 @@ function updateHeader() {
 
 // ---------- 프리셋, 지표 토글 ----------
 function presetMatches(p) {
-  if (p.unit && p.unit !== state.unit) return false;
+  if (p.unit && p.unit !== state.unit && !isStock()) return false; // 주식은 봉을 바꾸지 않는다
   return p.lines.length === state.lines.size && p.lines.every((id) => state.lines.has(id));
 }
 
@@ -345,7 +369,7 @@ $("presets").addEventListener("click", (e) => {
   const p = PRESETS.find((x) => x.id === e.target.closest("button")?.dataset.preset);
   if (!p) return;
   setLines(p.lines);
-  if (p.unit && p.unit !== state.unit) {
+  if (p.unit && p.unit !== state.unit && !isStock()) {
     state.unit = p.unit;
     store.set("unit", p.unit);
     loadChart(); // 선도 함께 다시 그린다
@@ -462,7 +486,7 @@ function renderSignals() {
   const sigKey = `${state.market}|${state.unit}|${all.length}|${all.at(-1)?.i ?? ""}|${bars.length}`;
   if (sigKey !== lastSigKey) {
     lastSigKey = sigKey;
-    const name = state.markets.find((m) => m.market === state.market)?.korean_name ?? state.market;
+    const name = marketName(state.market);
     if (Perf.addSignals(state.market, name, state.unit, bars, all) && typeof updatePerf === "function") updatePerf();
   }
   sigMarkers.setMarkers(recent.map((s) => ({
@@ -496,7 +520,7 @@ async function loadBreakouts() {
   const market = state.market;
   try {
     const rows = [];
-    for (const u of BRK_UNITS) {
+    for (const u of isStock(market) ? ["1d"] : BRK_UNITS) { // 주식은 아직 일봉만
       // 지금 차트의 봉은 이미 있으므로 그대로 쓰고, 나머지 시간대만 받는다
       const bars = u === state.unit && state.bars.length ? state.bars : await Api.getRecentCandles(market, u, 200);
       rows.push({ unit: u, r: Ind.breakout(bars) });
@@ -581,17 +605,29 @@ function fmtPrice(p) {
 }
 
 function renderList() {
+  for (const b of document.querySelectorAll("#assets button")) b.classList.toggle("on", b.dataset.asset === state.asset);
+  $("search").placeholder = state.asset === "stock" ? "종목 검색 (이름, 코드)" : "코인 검색 (이름, 기호)";
+  $("list-head").firstElementChild.textContent = state.asset === "stock" ? "종목" : "코인";
   const q = state.query.trim().toLowerCase();
-  const rows = state.markets
-    .filter((m) => !q
-      || m.korean_name.toLowerCase().includes(q)
-      || m.english_name.toLowerCase().includes(q)
-      || m.market.slice(4).toLowerCase().includes(q))
-    .sort((a, b) => {
+  const match = (m) => !q
+    || m.korean_name.toLowerCase().includes(q)
+    || (m.english_name ?? "").toLowerCase().includes(q)
+    || m.market.slice(4).toLowerCase().includes(q);
+  let rows;
+  if (state.asset === "stock") {
+    // 즐겨찾기 종목 + 코스피·코스닥 시가총액 상위 (시가총액 순). 검색하면 네이버 검색 결과를 아래에 붙인다.
+    const favs = [...state.favs].filter((m) => isStock(m)).map((m) => marketInfo(m) ?? { market: m, korean_name: m });
+    const seen = new Set();
+    rows = [...favs, ...state.stocks].filter((m) => !seen.has(m.market) && seen.add(m.market) && match(m));
+    if (q) rows.push(...state.searchResults.filter((m) => !seen.has(m.market) && seen.add(m.market)));
+    if (!state.stocks.length && !rows.length) { $("coins").innerHTML = `<li class="dim">불러오는 중…</li>`; return; }
+  } else {
+    rows = state.markets.filter(match).sort((a, b) => {
       const fa = state.favs.has(a.market), fb = state.favs.has(b.market);
       if (fa !== fb) return fa ? -1 : 1; // 즐겨찾기 먼저
       return (state.tickers.get(b.market)?.value24h ?? 0) - (state.tickers.get(a.market)?.value24h ?? 0); // 거래대금순
     });
+  }
 
   $("coins").innerHTML = rows.map((m) => {
     const t = state.tickers.get(m.market);
@@ -609,7 +645,7 @@ function renderList() {
 
 async function loadMarkets() {
   state.markets = await Api.getMarkets();
-  if (!state.markets.some((m) => m.market === state.market)) state.market = "KRW-BTC";
+  if (!isStock() && !state.markets.some((m) => m.market === state.market)) state.market = "KRW-BTC";
   updateHeader();
   renderList();
 }
@@ -631,21 +667,85 @@ async function pollTickers() {
   }
 }
 
+// ---------- 주식 목록 (네이버) ----------
+// 코스피·코스닥 각각 시가총액 상위 100 (ETF 제외). 장중에는 30초마다 현재가를 다시 받는다.
+const STOCK_POLL_MS = 30000;
+let stockBusy = false, stockAt = 0;
+async function loadStocks(force = false) {
+  if (stockBusy || document.hidden) return;
+  const need = state.asset === "stock" || isStock();
+  if (!need || (!force && state.stocks.length && (!Api.krMarketOpen() || Date.now() - stockAt < STOCK_POLL_MS))) return;
+  stockBusy = true;
+  try {
+    const list = [];
+    for (const kr of ["KOSPI", "KOSDAQ"]) {
+      const r = await Api.getKrStocks(kr, 100);
+      for (const s of r.stocks) {
+        const market = `KRX-${s.code}`;
+        list.push({ market, korean_name: s.name, kr });
+        state.tickers.set(market, { market, price: s.price, changeRate: s.changeRate, value24h: s.value });
+      }
+    }
+    state.stocks = list;
+    stockAt = Date.now();
+    if (isStock() && !list.some((m) => m.market === state.market)) await loadStockBasic(state.market);
+    renderList();
+    updateHeader();
+    renderSummary();
+  } catch (e) {
+    setStatus(`주식 목록: ${e.message}`, true);
+  } finally {
+    stockBusy = false;
+  }
+}
+setInterval(loadStocks, 5000); // 실제 조회는 위 조건(30초, 장중)일 때만
+
+// 목록 밖 종목(검색·즐겨찾기)의 현재가·등락률
+async function loadStockBasic(market) {
+  if (state.stocks.some((m) => m.market === market) && state.tickers.has(market)) return;
+  try {
+    const b = await Api.getKrBasic(market);
+    state.tickers.set(market, { market, price: b.price, changeRate: b.changeRate, value24h: 0 });
+    if (!marketInfo(market)) state.stockInfo.set(market, { market, korean_name: b.name, kr: b.kr });
+    rememberStock(market);
+    updateHeader();
+    renderSummary();
+  } catch { /* 다음 갱신 때 */ }
+}
+
+$("assets").addEventListener("click", (e) => {
+  const a = e.target.closest("button")?.dataset.asset;
+  if (!a || a === state.asset) return;
+  state.asset = a;
+  store.set("asset", a);
+  state.query = "";
+  $("search").value = "";
+  state.searchResults = [];
+  renderList();
+  if (a === "stock") loadStocks(true);
+});
+
 // ---------- 조작 ----------
 $("coins").addEventListener("click", (e) => {
-  const li = e.target.closest("li");
+  const li = e.target.closest("li[data-market]");
   if (!li) return;
   const market = li.dataset.market;
   if (e.target.closest(".star")) {
     state.favs.has(market) ? state.favs.delete(market) : state.favs.add(market);
     store.set("favs", [...state.favs]);
+    rememberStock(market);
     renderList();
     return;
   }
   openSheet(null); // 폰: 코인을 고르면 목록 패널을 닫고 차트를 보여준다
   if (market === state.market) return;
+  const wasStock = isStock();
   state.market = market;
   store.set("market", market);
+  rememberStock(market);
+  // 주식은 일봉만. 코인으로 돌아오면 코인에서 보던 봉으로.
+  if (isStock()) state.unit = "1d";
+  else if (wasStock) state.unit = store.get("unit", "4h");
   renderList();
   loadChart();
 });
@@ -694,22 +794,38 @@ $("presets").addEventListener("click", () => { if (phone.matches) openSheet(null
 phone.addEventListener("change", () => { placePresets(); openSheet(null); });
 placePresets();
 
+let searchTimer = null;
 $("search").addEventListener("input", (e) => {
   state.query = e.target.value;
   renderList();
+  if (state.asset !== "stock") return;
+  // 주식: 목록(시가총액 상위) 밖 종목도 찾도록 네이버 검색 (입력이 멈춘 뒤 0.3초)
+  clearTimeout(searchTimer);
+  const q = state.query.trim();
+  if (!q) { state.searchResults = []; return; }
+  searchTimer = setTimeout(async () => {
+    try {
+      const r = await Api.searchKr(q);
+      if (state.query.trim() !== q) return;
+      state.searchResults = r;
+      renderList();
+    } catch { /* 검색 실패는 목록 안에서만 찾는다 */ }
+  }, 300);
 });
 
 $("units").addEventListener("click", (e) => {
   const unit = e.target.closest("button")?.dataset.unit;
   if (!unit || unit === state.unit) return;
   state.unit = unit;
-  store.set("unit", unit);
+  if (!isStock()) store.set("unit", unit); // 코인에서 보던 봉만 기억
   loadChart();
 });
 
 // ---------- 시작 ----------
 async function start() {
+  if (isStock()) state.unit = "1d";
   updateHeader();
+  if (state.asset === "stock" || isStock()) loadStocks(true);
   try {
     await loadMarkets();
   } catch (e) {

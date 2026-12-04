@@ -157,6 +157,13 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 
 /* 분석 도구 */
 #panel h3 small { font-weight: 400; margin-left: 4px; }
+/* 왼쪽 목록: 코인 / 주식 */
+#assets { display: flex; gap: 2px; margin: 8px 8px 0; border-bottom: 1px solid var(--line); }
+#assets button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 0;
+  font-size: 13px; color: var(--text-dim); cursor: pointer; margin-bottom: -1px; }
+#assets button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+/* 주식은 아직 일봉만: 다른 봉 버튼 숨김 */
+body.stock #units button:not([data-unit="1d"]) { display: none; }
 /* 오른쪽 패널 탭 */
 #ptabs { display: flex; gap: 2px; margin: 16px 0 12px; border-bottom: 1px solid var(--line); }
 #ptabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 0;
@@ -221,7 +228,7 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
   #list-head, #coins li { grid-template-columns: 36px 1fr 100px 66px; }
   #list-head { grid-template-columns: 1fr 100px 66px; padding-left: 48px; }
   #toggles label, #panel .tg { min-height: 44px; font-size: 14px; }
-  #ptabs button { min-height: 44px; font-size: 14px; }
+  #ptabs button, #assets button { min-height: 44px; font-size: 14px; }
   #panel input[type="checkbox"] { width: 20px; height: 20px; }
   #presets-slot #presets { margin: 4px 0 12px; padding: 0; border: 0; flex-wrap: wrap; gap: 6px; }
   #presets-slot #presets button { flex: 1; min-height: 44px; font-size: 14px;
