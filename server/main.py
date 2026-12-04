@@ -173,9 +173,10 @@ async def kr_index(code: str = Query(..., pattern=r"^(KOSPI|KOSDAQ)$"),
 @app.get("/api/kr/idx")
 async def kr_idx(code: str = Query(..., pattern=r"^(FUT|KOSPI|KPI200)$"),
                  kind: str = Query(..., pattern=r"^(integration|price|trend)$"),
-                 size: int = Query(20, ge=1, le=60), bizdate: str = Query("", pattern=r"^([0-9]{8})?$")):
+                 size: int = Query(20, ge=1, le=60), bizdate: str = Query("", pattern=r"^([0-9]{8})?$"),
+                 page: int = Query(1, ge=1, le=100)):
     """네이버 지수 정보: integration(오늘 투자자별·프로그램), price(일별 종가), trend(그날 투자자별 억원)."""
-    params = {"pageSize": size, "page": 1} if kind == "price" else ({"bizdate": bizdate} if bizdate else {})
+    params = {"pageSize": size, "page": page} if kind == "price" else ({"bizdate": bizdate} if bizdate else {})
     return await naver_get(f"index/{code}/{kind}", params)
 
 
@@ -185,7 +186,8 @@ DAUM_HEADERS = {"Referer": "https://m.finance.daum.net/", "User-Agent": "Mozilla
 
 @app.get("/api/kr/daum")
 async def kr_daum(kind: str = Query(..., pattern=r"^(masters|futdays|kospidays)$"),
-                  code: str = Query("", pattern=r"^([A-Z0-9]{12})?$"), size: int = Query(20, ge=1, le=100)):
+                  code: str = Query("", pattern=r"^([A-Z0-9]{12})?$"), size: int = Query(20, ge=1, le=100),
+                  page: int = Query(1, ge=1, le=200)):
     """다음 금융 (키 없음, 비공식). masters = 코스피200 선물 월물 목록, futdays = 월물 일별
     (투자자별 순매수 계약·미결제약정), kospidays = 코스피 일별 (투자자별 순매수 원)."""
     if kind == "masters":
@@ -193,9 +195,9 @@ async def kr_daum(kind: str = Query(..., pattern=r"^(masters|futdays|kospidays)$
     elif kind == "futdays":
         if not code:
             raise HTTPException(400, "code 필요")
-        path, params = f"future/{code}/days", {"page": 1, "perPage": size, "pagination": "true"}
+        path, params = f"future/{code}/days", {"page": page, "perPage": size, "pagination": "true"}
     else:
-        path, params = "market_index/days", {"market": "KOSPI", "page": 1, "perPage": size, "pagination": "true"}
+        path, params = "market_index/days", {"market": "KOSPI", "page": page, "perPage": size, "pagination": "true"}
     async with _naver_lock:
         for attempt in range(1, 4):
             try:

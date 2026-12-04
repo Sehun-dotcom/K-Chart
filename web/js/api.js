@@ -88,10 +88,10 @@ const Api = (() => {
       "kr/industries": () => [`${N}/stocks/industry`, { page: "1", pageSize: "100" }],
       "kr/industry": () => [`${N}/stocks/industry/${params.no}`, { page: String(params.page ?? 1), pageSize: "100" }],
       "kr/idx": () => [`${N}/index/${params.code}/${params.kind}`, params.kind === "price"
-        ? { pageSize: String(params.size ?? 20), page: "1" } : params.bizdate ? { bizdate: params.bizdate } : {}],
+        ? { pageSize: String(params.size ?? 20), page: String(params.page ?? 1) } : params.bizdate ? { bizdate: params.bizdate } : {}],
       "kr/daum": () => {
         const D = "https://m.finance.daum.net/api", h = { Referer: "https://m.finance.daum.net/" };
-        const pg = { page: "1", perPage: String(params.size ?? 20), pagination: "true" };
+        const pg = { page: String(params.page ?? 1), perPage: String(params.size ?? 20), pagination: "true" };
         if (params.kind === "masters") return [`${D}/futures/masters`, {}, h];
         if (params.kind === "futdays") return [`${D}/future/${params.code}/days`, pg, h];
         return [`${D}/market_index/days`, { market: "KOSPI", ...pg }, h];
@@ -569,6 +569,57 @@ const Api = (() => {
   }
 
 
+  // 시장 수급 검증용 과거 자료 (날짜순, 오래된 것 먼저). 다음은 지금 상장된 월물만 남아 있어
+  // 선물 투자자별 값(계약)은 약 2.5년치. 현물(억원)·코스피 시가/종가·베이시스는 그 기간에 맞춰 받는다.
+  async function getMarketFlowHistory(onStep) {
+    const num = (v) => typeof v === "number" ? v : Number(String(v ?? "").replace(/[,+]/g, "")) || 0;
+    const day10 = (s) => String(s).slice(0, 10);
+    const masters = (await get("kr/daum", { kind: "masters" })).data ?? [];
+    const fut = new Map();
+    for (const m of masters) {
+      for (let p = 1; p <= 30; p++) {
+        const j = await get("kr/daum", { kind: "futdays", code: m.symbolCode, size: "100", page: String(p) });
+        onStep?.(`선물 ${m.name} ${p}쪽`);
+        for (const r of j.data ?? []) {
+          const d = day10(r.date);
+          if (!fut.has(d)) fut.set(d, { futForeign: r.foreignSettlement, futInst: r.institutionSettlement });
+        }
+        if (p >= (j.totalPages ?? 1)) break;
+      }
+    }
+    const from = [...fut.keys()].sort()[0];
+    if (!from) throw new Error("선물 투자자별 자료 없음");
+    const spot = new Map();
+    for (let p = 1; p <= 30; p++) {
+      const j = await get("kr/daum", { kind: "kospidays", size: "100", page: String(p) });
+      onStep?.(`현물 ${p}쪽`);
+      const rows = j.data ?? [];
+      for (const r of rows) spot.set(day10(r.date), { spotForeign: num(r.foreignStraightPurchasePrice) / 1e8, spotInst: num(r.institutionStraightPurchasePrice) / 1e8 });
+      if (!rows.length || day10(rows.at(-1).date) < from) break;
+    }
+    const prices = async (code) => {
+      const m = new Map();
+      for (let p = 1; p <= 30; p++) {
+        const rows = await get("kr/idx", { code, kind: "price", size: "60", page: String(p) });
+        onStep?.(`${code} 종가 ${p}쪽`);
+        for (const r of rows) m.set(r.localTradedAt, num(r.closePrice));
+        if (!rows.length || rows.at(-1).localTradedAt < from) break;
+      }
+      return m;
+    };
+    const fp = await prices("FUT"), kp = await prices("KPI200");
+    const days = Math.ceil((Date.now() - Date.parse(from)) / 86400000) + 10;
+    const idx = await getKrIndex("KOSPI", Math.ceil(days * 0.75));
+    const today = kstNow().toISOString().slice(0, 10);
+    return idx.map((b) => {
+      const d = new Date(b.time * 1000).toISOString().slice(0, 10);
+      const f = fut.get(d), s = spot.get(d), fc = fp.get(d), kc = kp.get(d);
+      return { date: d, open: b.open, close: b.close, today: d === today, ...(f ?? {}), ...(s ?? {}),
+        basis: fc && kc && d !== today ? fc - kc : null };
+    }).filter((r) => r.date >= from);
+  }
+
+
   async function getKrIndex(code, count) {
     const now = kstNow();
     const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
@@ -627,5 +678,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

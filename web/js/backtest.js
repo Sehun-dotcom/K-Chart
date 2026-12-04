@@ -268,9 +268,9 @@ const Backtest = (() => {
   };
 
   function unitPicker() {
-    const pick = ["coin", "stock"].map((a) => `<label><input type="radio" name="bt-asset" data-btasset="${a}" ${asset === a ? "checked" : ""}>
-      ${a === "coin" ? "코인" : "주식"}</label>`).join("");
-    const unitsHtml = asset === "stock" ? `<span>봉: 일봉 <small class="dim">(분봉은 약 1주일치뿐이라 제외)</small></span>`
+    const pick = ["coin", "stock", "mkt"].map((a) => `<label><input type="radio" name="bt-asset" data-btasset="${a}" ${asset === a ? "checked" : ""}>
+      ${{ coin: "코인", stock: "주식", mkt: "시장 수급 (외국인 현물·선물)" }[a]}</label>`).join("");
+    const unitsHtml = asset === "mkt" ? `<span>코스피 지수 · 일 단위</span>` : asset === "stock" ? `<span>봉: 일봉 <small class="dim">(분봉은 약 1주일치뿐이라 제외)</small></span>`
       : `<span>봉: ${["15m", "1h", "4h"].map((u) => `<label><input type="checkbox" data-btunit="${u}" ${units.includes(u) ? "checked" : ""}> ${UNIT_NAMES[u]}</label>`).join("")}</span>`;
     return `<div class="bt-units">검증 대상: ${pick} · ${unitsHtml}
       <small class="dim">대상·봉을 바꾸면 '검색 시작'으로 다시 받아야 합니다</small></div>`;
@@ -278,6 +278,7 @@ const Backtest = (() => {
 
   function render(cfg) {
     const el = $("reco-result");
+    if (asset === "mkt") { el.innerHTML = unitPicker() + MktFlowBt.render(); return; }
     if (!result || result.asset !== asset) {
       el.innerHTML = unitPicker() + (asset === "stock"
         ? `<p class="dim">'검색 시작'을 누르면 코스피·코스닥 각각 시가총액 상위 ${cfg.btStocks}종목(ETF 제외)의 일봉 ${cfg.btBars}개씩과
@@ -341,6 +342,7 @@ const Backtest = (() => {
 
   // '검색 시작': 봉을 새로 받고 계산
   async function run(cfg, markets, onProgress, isCancelled) {
+    if (asset === "mkt") return MktFlowBt.run((note, step) => onProgress(step - 1, "약 40", { name: note }), isCancelled);
     const d = asset === "stock" ? await loadStocks(cfg, onProgress, isCancelled) : await load(cfg, markets, onProgress, isCancelled);
     if (!d) return null;
     data = d;
@@ -350,7 +352,7 @@ const Backtest = (() => {
 
   // 조건 설정을 바꿨을 때: 받은 봉으로 다시 계산 (받을 범위가 바뀌었으면 그대로 둔다)
   function recalc(cfg) {
-    if (!data) return;
+    if (asset === "mkt" || !data) return;
     if (data.key !== keyOf(cfg)) return;
     result = evaluate(data, cfg);
   }
