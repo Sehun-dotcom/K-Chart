@@ -1,0 +1,4 @@
+{
+  "_설명": "이 파일을 복사해 keys.local.json 으로 저장하고 값을 넣는다. keys.local.json 은 저장소에 올라가지 않는다 (.gitignore).",
+  "dataGoKr": "공공데이터포털 일반 인증키 (Decoding 키)"
+}

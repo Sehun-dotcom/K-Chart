@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 node_modules/
 android/app/build/
+server/keys.local.json
