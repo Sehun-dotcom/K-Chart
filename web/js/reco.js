@@ -32,6 +32,8 @@ const MODE_DESC = {
   oversold: "마감된 4시간봉 RSI가 정해진 구간(기본 25~30) 안에 있는 코인. RSI가 낮은 순서.",
   pattern: "1시간·4시간·일봉에서 가장 최근 패턴(삼각형·웨지·플래그·박스)이 잡힌 코인. "
     + "최근 3봉 안 돌파 → 진행 중(꼭짓점 가까운 순) → 그보다 앞서 돌파 순서. 스윙 판정 봉 수는 차트의 분석 도구 설정을 따릅니다.",
+  theme: "테마 (해외 흐름): 미국 테마 ETF가 S&P500보다 얼마나 강한지(1주·4주·12주)와, 같은 테마 국내 대표 종목이 코스피보다 얼마나 강한지를 나란히 봅니다. "
+    + "해외 4주 초과 수익이 큰 순서. 줄을 누르면 종목이 펼쳐집니다. 수출·수급 근거는 아직 없습니다 (다음 단계).",
   krflow: "국내주식: 주도 섹터 후보(업종별 외국인+기관 순매수 합)와 외국인·기관이 함께 순매수하는 종목 (코스피·코스닥 시가총액 상위, ETF 제외). "
     + "순매수 수량이 그날 거래량에서 차지하는 비율과 함께 산 연속 일수로 봅니다. 연속 일수가 긴 순서. "
     + "데이터: 네이버 금융 (연기금 구분 없음, 기관 = 연기금 포함 합계).",
@@ -48,6 +50,7 @@ const reco = {
   mode: store.get("recoMode", "rising"),
   cfg: { ...RECO_DEFAULTS, ...store.get("recoCfg", {}) },
   krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
+  themeOpen: null, // 테마: 펼쳐 본 테마 이름
   running: null, // 진행 중인 검색 표시 (객체가 바뀌면 이전 검색은 중단)
   last: {},      // 모드별 마지막 결과
 };
@@ -85,7 +88,7 @@ function renderReco() {
     return;
   }
 
-  $("reco-btc").innerHTML = r.mode === "krflow"
+  $("reco-btc").innerHTML = r.mode === "theme" ? "" : r.mode === "krflow"
     ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
         · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
     : `<div class="btc ${r.btc.warn ? "warn" : ""}">
@@ -95,6 +98,7 @@ function renderReco() {
   const head = `<p class="dim">기준 ${fmtTime(r.finishedAt)} (시작 ${fmtTime(r.startedAt)}) · 조회 ${r.checked}개
     ${ex ? ` · 제외: ${ex}` : ""}</p>`;
 
+  if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen); return; }
   if (r.mode === "krflow") {
     $("reco-result").innerHTML = head + sectorTable(r) + (r.results.length ? krTable(r.results)
       : `<p class="none">후보 없음</p><p class="dim">조건에 맞는 종목이 없습니다. 정상적인 결과입니다.</p>`);
@@ -328,7 +332,7 @@ $("reco-form").addEventListener("click", (e) => {
 $("reco-run").addEventListener("click", async () => {
   if (reco.running) { reco.running = null; $("reco-progress").textContent = "중지됨"; renderReco(); return; }
   const mode = reco.mode;
-  if (mode !== "krflow" && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
+  if (!["krflow", "strise", "theme"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
 
   const token = {};
   reco.running = token;
@@ -339,7 +343,9 @@ $("reco-run").addEventListener("click", async () => {
       $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
     };
     const cancelled = () => reco.running !== token;
-    const result = mode === "strise"
+    const result = mode === "theme"
+      ? await Themes.run({ ...reco.cfg }, progress, cancelled)
+      : mode === "strise"
       ? await Scan.runStock({ ...reco.cfg }, progress, cancelled)
       : mode === "bt"
       ? await Backtest.run({ ...reco.cfg }, state.markets, progress, cancelled)
@@ -382,6 +388,8 @@ $("reco-result").addEventListener("click", (e) => {
     loadChart();
     return;
   }
+  const th = e.target.closest("tr[data-theme]"); // 테마: 펼치기/접기
+  if (th) { reco.themeOpen = reco.themeOpen === th.dataset.theme ? null : th.dataset.theme; renderReco(); return; }
   const kr = e.target.closest("tr[data-kr]"); // 국내 수급: 펼치기/접기
   if (kr) { reco.krOpen = reco.krOpen === kr.dataset.kr ? null : kr.dataset.kr; renderReco(); return; }
   const tr = e.target.closest("tr[data-market]");

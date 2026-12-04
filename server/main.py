@@ -170,6 +170,16 @@ async def kr_index(code: str = Query(..., pattern=r"^(KOSPI|KOSDAQ)$"),
                            base="https://api.stock.naver.com/chart/domestic/index")
 
 
+YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart"
+
+
+@app.get("/api/us/chart")
+async def us_chart(symbol: str = Query(..., pattern=r"^[A-Z^.]{1,10}$"),
+                   range_: str = Query("1y", alias="range", pattern=r"^(3mo|6mo|1y|2y)$")):
+    """미국 ETF 일봉 (야후, 키 없음, 비공식). 테마 해외 흐름 비교용."""
+    return await naver_get(symbol, {"interval": "1d", "range": range_}, base=YAHOO_CHART)
+
+
 @app.get("/api/kr/search")
 async def kr_search(q: str = Query(..., min_length=1, max_length=30)):
     """종목 이름·코드 검색 (네이버 자동완성)."""

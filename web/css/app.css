@@ -269,3 +269,7 @@ body:not(.stock) .stock-only { display: none; }
 #summary .kv small { display: block; color: var(--text-dim); }
 #summary .kv small.hl { display: inline; color: #b07800; font-weight: 700; margin-left: 4px; }
 #summary .note, #summary .dim { display: block; color: var(--text-dim); font-size: 11px; margin-top: 6px; }
+
+/* 테마 표 */
+.theme-table tr[data-theme] { cursor: pointer; }
+.theme-detail > td { padding: 6px 10px 10px; }

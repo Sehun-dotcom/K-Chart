@@ -42,7 +42,7 @@ const Api = (() => {
     } else if (path === "tickers") {
       upPath = "ticker";
       upParams = { markets: params.markets };
-    } else if (path.startsWith("kr/")) {
+    } else if (path.startsWith("kr/") || path.startsWith("us/")) {
       return naverNative(path, params);
     } else throw new Error(`알 수 없는 요청: ${path}`);
     const job = queue.then(() => upbitNative(upPath, upParams)).then(filter);
@@ -81,6 +81,7 @@ const Api = (() => {
       "kr/index": () => [`https://api.stock.naver.com/chart/domestic/index/${params.code}/day`,
         { startDateTime: params.start, endDateTime: params.end }],
       "kr/search": () => ["https://ac.stock.naver.com/ac", { q: params.q, target: "stock" }],
+      "us/chart": () => [`https://query1.finance.yahoo.com/v8/finance/chart/${params.symbol}`, { interval: "1d", range: params.range ?? "1y" }],
       "kr/basic": () => [`${N}/stock/${params.code}/basic`, {}],
       "kr/stocks": () => [`${N}/stocks/marketValue/${params.market}`, { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }],
       "kr/trend": () => [`${N}/stock/${params.code}/trend`, { pageSize: String(params.size ?? 20) }],
@@ -260,6 +261,28 @@ const Api = (() => {
   }
 
   // 코스피·코스닥 지수 일봉 count개 (종목 일봉과 같은 모양, 오래된 것 -> 최신)
+  // 미국 ETF 일봉 (야후): [{ time = 그 날짜 00:00 UTC 초, date "2026-12-03", close }], 마감된 날만
+  async function getUsDaily(symbol, range = "1y") {
+    const j = await get("us/chart", { symbol, range });
+    const r = j?.chart?.result?.[0];
+    if (!r?.timestamp) throw new Error(`해외 시세 없음: ${symbol}`);
+    const off = r.meta?.gmtoffset ?? -18000, closes = r.indicators.quote[0].close;
+    const nowSec = Date.now() / 1000;
+    const out = [];
+    const last = r.timestamp.length - 1, m = r.meta ?? {};
+    r.timestamp.forEach((ts, i) => {
+      let c = closes[i];
+      // 막 끝난 날은 일봉 종가가 비어 있고 meta에만 있을 때가 있다 (장 마감 뒤 시세 시각이면 그 값을 종가로)
+      if (c == null && i === last && m.regularMarketPrice && m.regularMarketTime >= ts + 6.5 * 3600) c = m.regularMarketPrice;
+      if (c == null) return;
+      if (ts + 6.5 * 3600 > nowSec) return; // 미국 장이 아직 안 끝난 날 (09:30 + 6시간 30분)
+      const d = new Date((ts + off) * 1000);
+      out.push({ time: Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000,
+        date: d.toISOString().slice(0, 10), close: c });
+    });
+    return out;
+  }
+
   async function getKrIndex(code, count) {
     const now = kstNow();
     const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
@@ -318,5 +341,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily };
 })();
