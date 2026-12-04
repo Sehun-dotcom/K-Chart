@@ -285,7 +285,8 @@ const Api = (() => {
 
   // 관세청 품목별 수출 (월별). hs = HS 코드, start/end = "YYYYMM" (1년 이내).
   // 반환: [{ ym: "2026.10", exp: 달러 }] (10단위 세부 품목을 달별로 더함). 키: PC는 서버 파일, 폰은 기기 저장값
-  async function getKrExport(hs, start, end) {
+  // 관세청 XML 받기 (by = "item" 품목별 / "country" 품목별 국가별, 나라 안 정하면 전체 나라)
+  async function krExportXml(hs, start, end, by) {
     let xml;
     if (isNative) {
       const raw = (JSON.parse(localStorage.getItem("dataGoKrKey") ?? "null") ?? "").trim();
@@ -293,16 +294,21 @@ const Api = (() => {
       let key = raw;
       try { key = decodeURIComponent(raw); } catch { /* 이미 풀린 키 */ }
       const r = await window.Capacitor.Plugins.CapacitorHttp.request({ method: "GET",
-        url: "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList",
-        params: { serviceKey: key, strtYymm: start, endYymm: end, hsSgn: hs, numOfRows: "2000" },
-        responseType: "text", connectTimeout: 5000, readTimeout: 30000 });
+        url: by === "country" ? "https://apis.data.go.kr/1220000/nitemtrade/getNitemtradeList"
+          : "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList",
+        params: { serviceKey: key, strtYymm: start, endYymm: end, hsSgn: hs, numOfRows: "20000" },
+        responseType: "text", connectTimeout: 5000, readTimeout: 60000 });
       xml = typeof r.data === "string" ? r.data : String(r.data);
     } else {
-      xml = (await get("kr/export", { hs, start, end })).xml;
+      xml = (await get("kr/export", { hs, start, end, by })).xml;
     }
     const doc = new DOMParser().parseFromString(xml, "text/xml");
     const code = doc.querySelector("resultCode")?.textContent;
     if (code !== "00") throw new Error(`관세청 조회 실패: ${doc.querySelector("resultMsg, errMsg, returnAuthMsg")?.textContent ?? "응답 이상"}`);
+    return doc;
+  }
+  async function getKrExport(hs, start, end) {
+    const doc = await krExportXml(hs, start, end, "item");
     const sum = new Map();
     for (const it of doc.querySelectorAll("item")) {
       const ym = it.querySelector("year")?.textContent ?? "";
@@ -310,6 +316,17 @@ const Api = (() => {
       sum.set(ym, (sum.get(ym) ?? 0) + Number(it.querySelector("expDlr")?.textContent ?? 0));
     }
     return [...sum].map(([ym, exp]) => ({ ym, exp })).sort((a, b) => a.ym.localeCompare(b.ym));
+  }
+  // 나라별 수출 합 (기간 전체): { "미국": 달러, ... } ('총계' 줄 제외)
+  async function getKrExportByCountry(hs, start, end) {
+    const doc = await krExportXml(hs, start, end, "country");
+    const out = {};
+    for (const it of doc.querySelectorAll("item")) {
+      if (!/^\d{4}\.\d{2}$/.test(it.querySelector("year")?.textContent ?? "")) continue;
+      const c = it.querySelector("statCdCntnKor1")?.textContent ?? "-";
+      out[c] = (out[c] ?? 0) + Number(it.querySelector("expDlr")?.textContent ?? 0);
+    }
+    return out;
   }
 
   async function getKrIndex(code, count) {
@@ -370,5 +387,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry };
 })();

@@ -181,6 +181,7 @@ async def us_chart(symbol: str = Query(..., pattern=r"^[A-Z^.]{1,10}$"),
 
 
 DATA_GO_KR = "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList"
+DATA_GO_KR_CTY = "https://apis.data.go.kr/1220000/nitemtrade/getNitemtradeList"  # 품목별 국가별 (나라 안 정하면 전체)
 KEYS_FILE = Path(__file__).resolve().parent / "keys.local.json"
 
 
@@ -197,15 +198,17 @@ def data_go_kr_key() -> str:
 
 @app.get("/api/kr/export")
 async def kr_export(hs: str = Query(..., pattern=r"^[0-9]{2,10}$"),
-                    start: str = Query(..., pattern=r"^[0-9]{6}$"), end: str = Query(..., pattern=r"^[0-9]{6}$")):
-    """관세청 품목별 수출입실적 (월별, XML 그대로 돌려줌. 조회 기간 1년 이내)."""
+                    start: str = Query(..., pattern=r"^[0-9]{6}$"), end: str = Query(..., pattern=r"^[0-9]{6}$"),
+                    by: str = Query("item", pattern=r"^(item|country)$")):
+    """관세청 품목별 수출입실적 (월별, XML 그대로 돌려줌. 조회 기간 1년 이내). by=country 면 나라별."""
     key = data_go_kr_key()
     if not key:
         raise HTTPException(400, "공공데이터포털 키 없음 (server/keys.local.json 의 dataGoKr)")
     for attempt in range(1, 4):
         try:
-            r = await naver.get(DATA_GO_KR, params={"serviceKey": key, "strtYymm": start, "endYymm": end,
-                                                   "hsSgn": hs, "numOfRows": 2000}, timeout=30)
+            r = await naver.get(DATA_GO_KR_CTY if by == "country" else DATA_GO_KR,
+                                params={"serviceKey": key, "strtYymm": start, "endYymm": end,
+                                        "hsSgn": hs, "numOfRows": 20000}, timeout=60)
         except httpx.TransportError:
             await asyncio.sleep(1.0 * attempt)
             continue

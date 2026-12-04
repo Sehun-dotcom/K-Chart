@@ -115,7 +115,7 @@ function renderReco() {
   const head = `<p class="dim">기준 ${fmtTime(r.finishedAt)} (시작 ${fmtTime(r.startedAt)}) · 조회 ${r.checked}개
     ${ex ? ` · 제외: ${ex}` : ""}${r.saved ? ` · <b>저장된 결과</b> (새로 보려면 '검색 시작')` : ""}</p>`;
 
-  if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen); return; }
+  if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen, () => { if (reco.view === "reco" && reco.mode === "theme") renderReco(); }); return; }
   if (r.mode === "krflow") {
     $("reco-result").innerHTML = head + sectorTable(r) + (r.results.length ? krTable(r.results)
       : `<p class="none">후보 없음</p><p class="dim">조건에 맞는 종목이 없습니다. 정상적인 결과입니다.</p>`);

@@ -98,6 +98,56 @@ const Themes = (() => {
     return { latest, yoy3, prior3, accel: yoy3 != null && prior3 != null ? yoy3 > prior3 : null, sum3: sum3(latest), months };
   }
 
+  // ---------- 나라별 수출 (테마를 펼칠 때만 받는다) ----------
+  // 최근 3개월 / 전년 같은 3개월을 나라 구분 없이 한 번에 받아 나라별로 더한다. 기간이 열쇠라 7일 저장
+  const cty = {}; // 테마 이름 → { state: "loading" | "done" | "error", rows, error, latest }
+  async function countryTotals(hs, start, end) {
+    const key = `${hs}|${start}|${end}`;
+    const cache = store.get("krExportCty", {});
+    if (cache[key] && Date.now() - cache[key].at < 7 * 86400 * 1000) return cache[key].data;
+    const data = await Api.getKrExportByCountry(hs, start, end);
+    // 오래된 기간은 지워 저장 공간을 아낀다
+    for (const k of Object.keys(cache)) if (Date.now() - cache[k].at > 7 * 86400 * 1000) delete cache[k];
+    cache[key] = { at: Date.now(), data };
+    try { store.set("krExportCty", cache); } catch { /* 저장 공간 부족이면 이번만 */ }
+    return data;
+  }
+  async function loadCountries(t, latest, rerender) {
+    cty[t.name] = { state: "loading", latest };
+    const ym6 = (ym) => ym.replace(".", "");
+    const cur = {}, prev = {};
+    try {
+      for (const hs of t.hs) {
+        const a = await countryTotals(hs, ym6(ymAdd(latest, -2)), ym6(latest));
+        const b = await countryTotals(hs, ym6(ymAdd(latest, -14)), ym6(ymAdd(latest, -12)));
+        for (const [c, v] of Object.entries(a)) cur[c] = (cur[c] ?? 0) + v;
+        for (const [c, v] of Object.entries(b)) prev[c] = (prev[c] ?? 0) + v;
+      }
+      const total = Object.values(cur).reduce((x, v) => x + v, 0);
+      const rows = Object.keys(cur).map((c) => ({ c, exp: cur[c], share: total ? cur[c] / total : 0,
+        yoy: prev[c] ? cur[c] / prev[c] - 1 : null })).sort((x, y) => y.exp - x.exp);
+      cty[t.name] = { state: "done", latest, rows, total };
+    } catch (e) {
+      cty[t.name] = { state: "error", latest, error: e.message };
+    }
+    rerender?.();
+  }
+  function countryHtml(t, latest, rerender) {
+    if (!t.hs || !latest) return "";
+    const c = cty[t.name];
+    if (!c || c.latest !== latest) { loadCountries(t, latest, rerender); return `<p class="dim">나라별 수출 불러오는 중…</p>`; }
+    if (c.state === "loading") return `<p class="dim">나라별 수출 불러오는 중…</p>`;
+    if (c.state === "error") return `<p class="dim">나라별 수출 못 받음: ${c.error}</p>`;
+    const top = c.rows.slice(0, 6), rest = c.rows.slice(6).reduce((x, r) => x + r.exp, 0);
+    return `<p class="dim">나라별 수출 (${ymText(ymAdd(latest, -2))}~${ymText(latest)} 3개월, 전년 같은 기간 대비)</p>
+      <table class="reco-table"><thead><tr><th>나라</th><th>3개월 수출</th><th>비중</th><th>전년 대비</th></tr></thead><tbody>
+      ${top.map((r) => `<tr class="nohover"><td>${r.c}</td><td class="num">${usdText(r.exp)}</td>
+        <td class="num">${(r.share * 100).toFixed(0)}%</td><td class="num">${pctX(r.yoy)}</td></tr>`).join("")}
+      ${rest > 0 ? `<tr class="nohover"><td class="dim">그 외 ${c.rows.length - 6}개 나라</td><td class="num">${usdText(rest)}</td>
+        <td class="num">${((rest / c.total) * 100).toFixed(0)}%</td><td></td></tr>` : ""}
+      </tbody></table>`;
+  }
+
   async function run(cfg, onProgress, isCancelled) {
     const startedAt = new Date();
     const usSyms = [BENCH, ...new Set(THEMES.map((t) => t.us).filter(Boolean))];
@@ -184,7 +234,7 @@ const Themes = (() => {
       (그 전 3개월은 ${pctX(t.ex.prior3)})<br>달별: ${t.ex.months.map((x) => `${ymText(x.ym)} ${usdText(x.exp)} ${pctX(x.yoy)}`).join(" · ")}</p>`;
   }
 
-  function render(r, openName) {
+  function render(r, openName, rerender) {
     const e = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const expNote = r.exportError ? ` · <span class="down">수출 못 받음: ${e(r.exportError)}</span>`
       : r.exportLatest ? ` · 수출 기준 ${r.exportLatest.replace(".", "년 ")}월까지` : "";
@@ -212,7 +262,7 @@ const Themes = (() => {
         <td class="num">${exportCell(t)}</td></tr>`;
       if (open) {
         html += `<tr class="nohover theme-detail"><td colspan="11">
-          ${exportDetail(t)}
+          ${exportDetail(t)}${countryHtml(t, r.exportLatest, rerender)}
           ${t.us ? `<p class="dim">${t.us} 자체 수익률: ${WIN_NAMES.map((w, i) => `${w} ${pct(t.usR[i])}`).join(" · ")}</p>` : ""}
           <table class="reco-table"><thead><tr><th>종목</th><th>종가</th>
             ${WIN_NAMES.map((w) => `<th>${w}</th>`).join("")}${WIN_NAMES.map((w) => `<th>${w} 코스피 대비</th>`).join("")}</tr></thead><tbody>
