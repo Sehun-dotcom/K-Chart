@@ -497,9 +497,40 @@ function renderSummary() {
 // 판정은 Ind.signals (indicators.js). 차트에는 글자 없이 작은 화살표만, 최근 SIG_SHOW개만 그린다.
 // 이유·가격·그 뒤 움직임은 오른쪽 패널에 글로. 모두 '후보'이며 매수/매도를 권하는 것이 아니다.
 const SIG_SHOW = 6;
-const SIG_COLOR = { buy: "#0e7c86", sell: "#b07800" };
+const SIG_COLOR = { buy: "#0e7c86", sell: "#b07800", combo: "#a0306e" };
 const sigMarkers = LightweightCharts.createSeriesMarkers(candles, []);
 let lastSigKey = "";
+
+// 돌파 정렬 (조합 후보, Ind.comboBreakout)에 필요한 다른 봉: 시장(BTC 4시간 / 지수 일봉), 상위 봉(코인 4시간 / 주식 주봉)
+// 후보를 켜 둔 동안만 받고 5분마다 새로. 시장 자료가 없는 옛 구간에서는 판정하지 않는다.
+const UNIT_SEC_APP = { "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 7 * 86400 };
+const COMBO_MS = 5 * 60 * 1000;
+let comboCtx = { key: "", ctx: null, at: 0, busy: false, err: "" };
+
+function comboHtfUnit(market, unit) {
+  if (isStock(market)) return unit === "1w" ? null : "1w";
+  return unit === "15m" || unit === "1h" ? "4h" : null;
+}
+
+async function loadComboCtx() {
+  const market = state.market, unit = state.unit, key = `${market}|${unit}`;
+  if (comboCtx.busy || (comboCtx.key === key && Date.now() - comboCtx.at < COMBO_MS)) return;
+  comboCtx.busy = true;
+  try {
+    const stock = isStock(market), hu = comboHtfUnit(market, unit);
+    const mkt = stock
+      ? { bars: await Api.getKrIndex(marketInfo(market)?.kr ?? "KOSPI", 900), len: 86400, name: marketInfo(market)?.kr === "KOSDAQ" ? "코스닥" : "코스피" }
+      : { bars: await Api.getCandles("KRW-BTC", "4h", 900), len: 14400, name: "BTC 4시간" };
+    const htf = hu ? { bars: await Api.getCandles(market, hu, stock ? 400 : 600), len: UNIT_SEC_APP[hu], unit: hu } : null;
+    if (key !== `${state.market}|${state.unit}`) return;
+    comboCtx = { key, ctx: { unitLen: UNIT_SEC_APP[unit], mkt, htf }, at: Date.now(), busy: false, err: "" };
+  } catch (e) {
+    comboCtx = { ...comboCtx, key, ctx: null, at: Date.now(), err: e.message };
+  } finally {
+    comboCtx.busy = false;
+  }
+  renderSignals();
+}
 
 function renderSignals() {
   const el = $("sig-text");
@@ -510,8 +541,15 @@ function renderSignals() {
     el.innerHTML = state.showSignals ? `<small class="note">봉이 부족합니다</small>` : "";
     return;
   }
-  const all = Ind.signals(bars);
+  const key = `${state.market}|${state.unit}`;
+  if (comboCtx.key !== key || Date.now() - comboCtx.at >= COMBO_MS) loadComboCtx();
+  const ctx = comboCtx.key === key ? comboCtx.ctx : null;
+  const cfg = typeof reco !== "undefined" ? reco.cfg : {};
+  const combo = ctx ? Ind.comboBreakout(bars, ctx, { volBoost: cfg.volBoost ?? 1.5, zoneRoomPct: cfg.zoneRoomPct ?? 3 }) : [];
+  const all = [...Ind.signals(bars), ...combo].sort((a, b) => a.i - b.i);
   const recent = all.slice(-SIG_SHOW);
+  // 돌파 정렬은 드물게 나오므로 최근 6개 밖이어도 가장 최근 1개는 함께 보여 준다
+  if (combo.length && !recent.includes(combo.at(-1))) recent.unshift(combo.at(-1));
   // 성과 기록에 저장 (추천 탭 '성과 기록'). 후보 목록이 바뀔 때만 (3초마다 갱신되므로)
   const sigKey = `${state.market}|${state.unit}|${all.length}|${all.at(-1)?.i ?? ""}|${bars.length}`;
   if (sigKey !== lastSigKey) {
@@ -522,7 +560,8 @@ function renderSignals() {
   }
   sigMarkers.setMarkers(recent.map((s) => ({
     time: bars[s.i].time, position: s.side === "buy" ? "belowBar" : "aboveBar",
-    shape: s.side === "buy" ? "arrowUp" : "arrowDown", color: SIG_COLOR[s.side], size: 0.8,
+    shape: s.side === "buy" ? "arrowUp" : "arrowDown", color: SIG_COLOR[s.kind === "combo" ? "combo" : s.side],
+    size: s.kind === "combo" ? 1.2 : 0.8,
   })));
   const price = bars.at(-1).close, last = bars.length - 1;
   const fmtT = (t) => {
@@ -531,11 +570,28 @@ function renderSignals() {
     return !hasClock(state.unit) ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
   };
   el.innerHTML = (recent.length ? recent.slice().reverse().map((s) => `<div>
-      <b style="color:${SIG_COLOR[s.side]}">${s.side === "buy" ? "▲ 매수" : "▼ 매도"} 후보 · ${s.name}</b>
+      <b style="color:${SIG_COLOR[s.kind === "combo" ? "combo" : s.side]}">${s.kind === "combo" ? "★ 매수" : s.side === "buy" ? "▲ 매수" : "▼ 매도"} 후보 · ${s.name}</b>
       <small>${fmtT(bars[s.i].time)} (${last - s.i}봉 전) · 종가 ${fmtPrice(s.price)} → 지금 ${fmtPct(price / s.price - 1)}</small>
       <small>${s.reason}${s.ma50 != null ? ` · MA50 ${fmtPrice(s.ma50)}` : ""}</small></div>`).join("") : `<div><small>최근 ${bars.length}봉 안에 후보 없음</small></div>`)
+    + comboNote(ctx, bars)
     + `<small class="note">마감된 봉 기준. 기존 규칙(상승 정렬·과매도·추격 방지)을 신호로 옮긴 '후보'이며 매수/매도 권유가 아닙니다.
         15분·1시간·4시간봉 후보는 추천 탭 '성과 기록'에 저장되어 4시간·24시간 뒤 결과가 쌓입니다.</small>`;
+}
+
+// 돌파 정렬 설명: 조건과 지금 시장·상위 봉 상태, 판정 가능한 기간
+function comboNote(ctx, bars) {
+  if (comboCtx.err && !ctx) return `<small class="note">★ 돌파 정렬: 시장 자료를 못 받음 (${comboCtx.err})</small>`;
+  if (!ctx) return `<small class="note">★ 돌파 정렬: 시장 자료 받는 중…</small>`;
+  const mt = Ind.trendState(ctx.mkt.bars), ht = ctx.htf ? Ind.trendState(ctx.htf.bars) : null;
+  const mUp = mt.up(ctx.mkt.bars.length - 2), hUp = ht ? ht.aligned(ctx.htf.bars.length - 2) : null;
+  const from = ctx.mkt.bars[Math.min(100, ctx.mkt.bars.length - 1)]?.time;
+  const old = from && bars[0].time < from;
+  const d = (t) => { const x = new Date(t * 1000); return `${x.getUTCFullYear()}-${x.getUTCMonth() + 1}-${x.getUTCDate()}`; };
+  return `<small class="note"><b style="color:${SIG_COLOR.combo}">★ 돌파 정렬 (조합)</b> = 20봉 고가 돌파(터틀) + 거래량 20봉 평균의
+      ${(typeof reco !== "undefined" ? reco.cfg.volBoost : 1.5)}배 이상 + ${ctx.mkt.name} 상승(종가 > MA50, MA50 상승)
+      ${ctx.htf ? `+ ${UNIT_NAMES[ctx.htf.unit]}봉 상승 정렬` : ""} + 위 매물대 여유. 검증에서 주식 일봉·코인 4시간봉 모두 앞·뒤 기간이 나아진 조건만 묶음.
+      지금: ${ctx.mkt.name} ${mUp ? "상승 ✓" : "상승 아님 ✗"}${ht ? ` · ${UNIT_NAMES[ctx.htf.unit]}봉 ${hUp ? "정렬 ✓" : "정렬 아님 ✗"}` : ""}
+      ${old ? ` · ${d(from)} 전은 시장 자료가 없어 판정 안 함` : ""}</small>`;
 }
 
 // ---------- 시간대별 돌파 강도 ----------

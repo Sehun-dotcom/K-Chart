@@ -34,6 +34,7 @@ const Backtest = (() => {
     { kind: "vwmaPull", side: "buy", name: "▲ VWMA 눌림 (불장단타왕식)", cand: true },
     { kind: "rsi2", side: "buy", name: "▲ RSI(2) 눌림 (코너스)", cand: true },
     { kind: "donchian", side: "buy", name: "▲ 20봉 돌파 (터틀)", cand: true },
+    { kind: "combo", side: "buy", name: "★ 돌파 정렬 (조합, 차트 후보)" },
     { kind: "trendOut", side: "sell", name: "▼ 추세 이탈" },
     { kind: "overheat", side: "sell", name: "▼ 과열 꺾임" },
   ];
@@ -190,7 +191,10 @@ const Backtest = (() => {
         const btcBars = d.asset === "coin" ? d.btc[u] ?? [] : coin.bench ?? [];
         const btcIdx = new Map(btcBars.map((b, i) => [b.time, i]));
         const vols = bars.map((b) => b.volume);
-        for (const s of [...Ind.signals(bars), ...Ind.candidateSignals(bars)]) {
+        // 돌파 정렬: 차트와 같은 계산 (시장 = BTC 4시간 / 지수 일봉, 상위 봉 = 4시간 / 주봉, 상위 봉이 자기 자신이면 해당 없음)
+        const combo = Ind.comboBreakout(bars, { unitLen: len, mkt: bt ? { bars: bt.bars, len: P.benchLen } : null,
+          htf: htf ? { bars: htf.bars, len: P.htfLen } : (u === P.htfUnit ? null : undefined) }, { volBoost: cfg.volBoost, zoneRoomPct: cfg.zoneRoomPct });
+        for (const s of [...Ind.signals(bars), ...Ind.candidateSignals(bars), ...combo]) {
           const e = s.i + 1;
           if (e + h1 - 1 > lastClosed) continue; // 4시간 결과도 아직 안 나온 신호
           const endSec = bars[s.i].time + len;  // 신호 봉이 마감된 시각
@@ -259,10 +263,12 @@ const Backtest = (() => {
     const rows = [row(kindDef.name, all, null)];
     if (kindDef.side === "buy") {
       const u = all[0]?.unit ?? "";
-      const fs = FILTERS.filter((f) => (f.id !== "htf" || u !== P.htfUnit) && (!f.only || f.only === curAsset()));
+      // 돌파 정렬은 시장·상위 봉·거래량·돌파·매물대를 이미 담고 있어 나머지(시장 수급) 조건만 붙인다
+      const fs = FILTERS.filter((f) => (f.id !== "htf" || u !== P.htfUnit) && (!f.only || f.only === curAsset())
+        && (kindDef.kind !== "combo" || f.extra));
       for (const f of fs) rows.push(row(`+ ${nameOf(f)}`, all.filter((t) => t.f[f.id] === true), f));
       const core = fs.filter((f) => !f.extra);
-      if (core.length > 1) rows.push(row("+ 위 조건 모두", all.filter((t) => core.every((f) => t.f[f.id] === true)), { id: "all" }));
+      if (core.length > 1 && kindDef.kind !== "combo") rows.push(row("+ 위 조건 모두", all.filter((t) => core.every((f) => t.f[f.id] === true)), { id: "all" }));
     }
     return rows;
   }

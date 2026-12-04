@@ -125,6 +125,7 @@ const Perf = (() => {
     { key: "oversold", sign: 1, match: (r) => r.mode === "oversold" },
     { key: "sig:trend", sign: 1, match: (r) => r.mode === "sig" && r.kind === "trend" },
     { key: "sig:oversold", sign: 1, match: (r) => r.mode === "sig" && r.kind === "oversold" },
+    { key: "sig:combo", sign: 1, match: (r) => r.mode === "sig" && r.kind === "combo" },
     { key: "sig:trendOut", sign: -1, match: (r) => r.mode === "sig" && r.kind === "trendOut" },
     { key: "sig:overheat", sign: -1, match: (r) => r.mode === "sig" && r.kind === "overheat" },
   ];

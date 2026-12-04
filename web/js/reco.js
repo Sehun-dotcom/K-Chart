@@ -241,7 +241,7 @@ function krTable(results) {
 
 // ---------- 성과 기록 ----------
 const MODE_NAME = { rising: "상승 정렬", oversold: "과매도 반등",
-  "sig:trend": "▲ 추세 진입", "sig:oversold": "▲ 과매도 반등", "sig:trendOut": "▼ 추세 이탈", "sig:overheat": "▼ 과열 꺾임" };
+  "sig:trend": "▲ 추세 진입", "sig:oversold": "▲ 과매도 반등", "sig:combo": "★ 돌파 정렬", "sig:trendOut": "▼ 추세 이탈", "sig:overheat": "▼ 과열 꺾임" };
 const recGroup = (r) => (r.mode === "sig" ? `sig:${r.kind}` : r.mode);
 const pctCell = (v) => (v == null ? "-" : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${fmtPct(v)}</span>`);
 const fmtDateTime = (ms) => {

@@ -330,7 +330,7 @@ const Ind = (() => {
       for (let k = i - 20; k < i; k++) hi = Math.max(hi, bars[k].high);
       for (let k = i - 21; k < i - 1; k++) hiPrev = Math.max(hiPrev, bars[k].high);
       if (c > hi && !(closes[i - 1] > hiPrev)) {
-        raw.push({ i, side: "buy", kind: "donchian", name: "20봉 돌파", price: c, reason: `종가 > 직전 20봉 최고가 ${hi}` });
+        raw.push({ i, side: "buy", kind: "donchian", name: "20봉 돌파", price: c, reason: `종가 > 직전 20봉 최고가 ${hi.toLocaleString("ko-KR")}` });
       }
     }
     const lastAt = {};
@@ -339,6 +339,58 @@ const Ind = (() => {
       lastAt[s.kind] = s.i;
       return true;
     });
+  }
+
+  // 추세 상태 (위치별): up = 종가 > MA50, MA50 상승(5봉 전 대비) / aligned = up + 종가 > VWMA100
+  function trendState(bars) {
+    const c = bars.map((b) => b.close), v = bars.map((b) => b.volume);
+    const ma = sma(c, 50), vw = vwma(c, v, 100);
+    return {
+      bars,
+      up: (j) => j >= 5 && ma[j] != null && ma[j - 5] != null && c[j] > ma[j] && ma[j] > ma[j - 5],
+      aligned: (j) => j >= 5 && ma[j] != null && ma[j - 5] != null && vw[j] != null && c[j] > ma[j] && ma[j] > ma[j - 5] && c[j] > vw[j],
+    };
+  }
+
+  // 다른 봉 목록에서 '시각 endSec 이전에 마감된 마지막 봉' 위치 (봉 시작 시각 + 봉 길이 <= endSec)
+  function lastClosedBefore(bars, len, endSec) {
+    let lo = 0, hi = bars.length - 1, ans = -1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (bars[m].time + len <= endSec) { ans = m; lo = m + 1; } else hi = m - 1;
+    }
+    return ans;
+  }
+
+  // 돌파 정렬 (조합 후보): 검증에서 주식·코인 4시간 모두 앞·뒤 개선된 조건만 묶음
+  //  20봉 돌파(터틀) + 시장 상승(BTC 4시간 / 지수 일봉) + 상위 봉 상승 정렬 + 거래량 >= 평균 x volBoost + 위 매물대 여유
+  //  ctx: { unitLen(초), mkt: {bars, len} (없으면 판정 안 함), htf: {bars, len} 또는 null(해당 없음) }
+  function comboBreakout(bars, ctx, { volBoost = 1.5, zoneRoomPct = 3, cooldown = 10 } = {}) {
+    if (!ctx?.mkt?.bars?.length || ctx.htf === undefined) return [];
+    const mt = trendState(ctx.mkt.bars), ht = ctx.htf ? trendState(ctx.htf.bars) : null;
+    const vols = bars.map((b) => b.volume);
+    const out = [];
+    let last = -Infinity;
+    for (const d of candidateSignals(bars, { cooldown: 0 }).filter((x) => x.kind === "donchian")) {
+      const i = d.i;
+      if (i - last < cooldown || i < 20) continue;
+      let avg = 0;
+      for (let k = i - 20; k < i; k++) avg += vols[k];
+      avg /= 20;
+      if (!(avg > 0 && vols[i] >= avg * volBoost)) continue;
+      const endSec = bars[i].time + ctx.unitLen;
+      const jm = lastClosedBefore(mt.bars, ctx.mkt.len, endSec);
+      if (!(jm >= 0 && mt.up(jm))) continue;
+      if (ht) { const jh = lastClosedBefore(ht.bars, ctx.htf.len, endSec); if (!(jh >= 0 && ht.aligned(jh))) continue; }
+      const zone = volumeZones(bars.slice(0, i + 1), d.price).above;
+      const room = zone ? (zone.low / d.price - 1) * 100 : null;
+      if (room != null && room < zoneRoomPct) continue;
+      last = i;
+      out.push({ i, side: "buy", kind: "combo", name: "돌파 정렬 (조합)", price: d.price,
+        reason: `${d.reason} · 거래량 ${(vols[i] / avg).toFixed(1)}배 · 시장 상승${ht ? " · 상위 봉 정렬" : ""}`
+          + ` · 위 매물대 ${room == null ? "없음" : `${room.toFixed(1)}% 위`}` });
+    }
+    return out;
   }
 
   function classifyPattern(bars, upper, lower, { poleBars = 30, flat = 0.25, conv = 0.8 } = {}) {
@@ -588,6 +640,6 @@ const Ind = (() => {
     return { type: null, reason: `규칙에 맞는 후보 없음 (가장 최근 후보: ${first.reason})` };
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, candidateSignals, atr, breakout, lineAt, classifyPattern, chartPattern,
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, candidateSignals, trendState, lastClosedBefore, comboBreakout, atr, breakout, lineAt, classifyPattern, chartPattern,
     abcFrom, abc, altSwings, ELLIOTT_LABELS, elliottFrom, elliott };
 })();
