@@ -81,7 +81,7 @@ const Api = (() => {
       "kr/index": () => [`https://api.stock.naver.com/chart/domestic/index/${params.code}/day`,
         { startDateTime: params.start, endDateTime: params.end }],
       "kr/search": () => ["https://ac.stock.naver.com/ac", { q: params.q, target: "stock" }],
-      "us/chart": () => [`https://query1.finance.yahoo.com/v8/finance/chart/${params.symbol}`, { interval: "1d", range: params.range ?? "1y" }],
+      "us/chart": () => [`https://query1.finance.yahoo.com/v8/finance/chart/${params.symbol}`, { interval: params.interval ?? "1d", range: params.range ?? "1y" }],
       "kr/basic": () => [`${N}/stock/${params.code}/basic`, {}],
       "kr/stocks": () => [`${N}/stocks/marketValue/${params.market}`, { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }],
       "kr/trend": () => [`${N}/stock/${params.code}/trend`, { pageSize: String(params.size ?? 20) }],
@@ -236,7 +236,112 @@ const Api = (() => {
   // 60분봉은 네이버가 최근 약 1주일치만 준다. 결과는 오래된 것 -> 최신, 진행 중인 봉 포함.
   const KR_UNITS = { "1d": ["day", 1.5], "1w": ["week", 7.5], "1h": ["minute60", 1] };
   const STOCK_UNITS = Object.keys(KR_UNITS);
+  const krSrc = {}; // 주식 봉 출처 (봉마다): naver / yahoo / krx
+
+  // 주식 1시간봉: 야후 (약 2년치, 정규장 09~14시 6개, 14시 봉은 마감까지 포함). 네이버는 최근 약 1주일뿐
+  // 코스피 .KS / 코스닥 .KQ — 어느 쪽인지 모르면 차례로 시도하고 기기에 기억한다
+  async function yahooHourly(code, count) {
+    const range = count <= 30 ? "5d" : count <= 1400 ? "1y" : "730d";
+    const known = JSON.parse(localStorage.getItem("yhSuffix") ?? "{}");
+    const tries = known[code] ? [known[code]] : [".KS", ".KQ"];
+    let lastErr;
+    for (const suf of tries) {
+      try {
+        const j = await get("us/chart", { symbol: code + suf, range, interval: "60m" });
+        const r = j?.chart?.result?.[0];
+        if (!r?.timestamp?.length) throw new Error("야후 시세 없음");
+        const q = r.indicators.quote[0], off = r.meta?.gmtoffset ?? 32400;
+        const bars = [];
+        r.timestamp.forEach((ts, i) => {
+          const t = ts + off; // 한국 시간을 UTC 초로 (다른 봉과 같은 방식)
+          if (t % 3600 !== 0) return; // 정각이 아닌 줄 = 방금 체결 표시(거래량 0)라 뺀다
+          if ([q.open[i], q.high[i], q.low[i], q.close[i]].some((v) => v == null)) return;
+          const v = q.volume[i] ?? 0;
+          bars.push({ time: t, open: q.open[i], high: q.high[i], low: q.low[i], close: q.close[i], volume: v, value: q.close[i] * v });
+        });
+        if (!bars.length) throw new Error("야후 시세 없음");
+        if (!known[code]) { known[code] = suf; localStorage.setItem("yhSuffix", JSON.stringify(known)); }
+        return bars.slice(-count);
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr;
+  }
+
+  // 주식 1시간봉 = 정규장 하루 6개 (09~14시, 14시 봉 = 14:00~마감).
+  //  - 최근 약 1주일: 네이버 60분봉 (실시간). 그 이전: 야후 (약 2년, 20분가량 늦음)
+  //  - 두 곳 모두 마감 30분(15:00~15:30, 종가 동시호가)이 14시 봉에 없거나(야후) 시간외와 섞여 있어(네이버 15시 이후 봉)
+  //    끝난 날은 14시 봉을 그날 일봉으로 마무리한다: 종가 = 일봉 종가, 고가/저가 = 일봉이 더 넘었으면 일봉 값,
+  //    거래량 += 일봉 거래량 − 09~14시 합 (일봉 거래량에 시간외가 조금 섞여 있어 대략값)
+  async function krHourly(market, count) {
+    const code = market.slice(4);
+    const prevSource = krSrc["1h"];
+    let src = "naver";
+    const now = kstNow();
+    const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000;
+    const todayDone = now.getUTCHours() * 60 + now.getUTCMinutes() >= 15 * 60 + 40;
+    const dayOf = (t) => t - (t % 86400), hourOf = (t) => Math.floor((t % 86400) / 3600);
+    let recent = [];
+    try { recent = await krCandlesBase(market, "1h", 400); } catch { /* 네이버 60분봉이 안 되면 야후만 */ }
+    // 정규장만: 16시 이후 버림. 15시 봉은 '오늘 장중'일 때만 14시 봉에 합치고, 끝난 날은 버린다(일봉으로 마무리)
+    const reg = [];
+    for (const b of recent) {
+      const h = hourOf(b.time), day = dayOf(b.time);
+      if (h < 9 || h >= 16) continue;
+      if (h === 15) {
+        if (day !== todayStart || todayDone) continue;
+        const last = reg.at(-1);
+        if (last && dayOf(last.time) === day && hourOf(last.time) === 14) {
+          last.high = Math.max(last.high, b.high); last.low = Math.min(last.low, b.low); last.close = b.close;
+          last.volume += b.volume; last.value += b.value;
+          continue;
+        }
+        reg.push({ ...b, time: day + 14 * 3600 });
+        continue;
+      }
+      reg.push({ ...b });
+    }
+    let older = [];
+    if (count > 30 || !reg.length) {
+      try {
+        const yh = await yahooHourly(code, count);
+        const first = reg.length ? dayOf(reg[0].time) : Infinity;
+        older = yh.filter((b) => b.time < first && hourOf(b.time) >= 9 && hourOf(b.time) <= 14);
+        src = "yahoo";
+      } catch { src = "naver"; }
+    } else src = prevSource === "yahoo" ? "yahoo" : "naver"; // 최근 몇 개만 다시 받을 때(갱신)는 출처 표시를 그대로
+    const bars = [...older, ...reg];
+    if (!bars.length) throw new Error("주식 1시간봉을 못 받음 (야후·네이버 모두 실패)");
+    // 끝난 날을 일봉으로 마무리
+    const nDays = new Set(bars.map((b) => dayOf(b.time))).size;
+    let daily = [];
+    try { daily = await krCandlesBase(market, "1d", nDays + 5); } catch { /* 일봉이 없으면 그대로 */ }
+    const dmap = new Map(daily.map((d) => [dayOf(d.time), d]));
+    const byDay = new Map();
+    for (const b of bars) { const k = dayOf(b.time); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(b); }
+    for (const [day, hs] of byDay) {
+      const d = dmap.get(day);
+      if (!d || (day === todayStart && !todayDone)) continue;
+      const last = hs.at(-1);
+      if (hourOf(last.time) !== 14) continue; // 14시 봉이 없는 날(반일장 등)은 건드리지 않음
+      const maxH = Math.max(...hs.map((b) => b.high)), minL = Math.min(...hs.map((b) => b.low));
+      const sumV = hs.reduce((a, b) => a + b.volume, 0);
+      if (d.high > maxH) last.high = d.high;
+      if (d.low < minL) last.low = d.low;
+      last.close = d.close;
+      last.high = Math.max(last.high, d.close); last.low = Math.min(last.low, d.close);
+      last.volume += Math.max(0, d.volume - sumV);
+      last.value = last.close * last.volume;
+    }
+    krSrc["1h"] = src;
+    return bars.slice(-count);
+  }
+
   async function krCandles(market, unit, count) {
+    if (unit === "1h") return krHourly(market, count);
+    return krCandlesBase(market, unit, count);
+  }
+
+  async function krCandlesBase(market, unit, count) {
     if (!KR_UNITS[unit]) throw new Error(`주식에서 지원하지 않는 봉: ${unit}`);
     const [kind, daysPerBar] = KR_UNITS[unit];
     const now = kstNow();
@@ -245,12 +350,12 @@ const Api = (() => {
     let rows;
     try {
       rows = await get("kr/candles", { code: market.slice(4), unit: kind, start: `${ymd(from)}0000`, end: `${ymd(now)}2359` });
-      krSource = "naver";
+      krSrc[unit] = "naver";
     } catch (e) {
       // 네이버가 안 되면 일봉·주봉은 거래소 공식 시세(금융위원회 주식시세정보)로. 하루 늦고 수정주가가 아니다
       if (unit === "1h") throw e;
       const daily = await fscDaily(market.slice(4), unit === "1w" ? count * 5 + 10 : count, from, now);
-      krSource = "krx";
+      krSrc[unit] = "krx";
       return (unit === "1w" ? krWeekly(daily) : daily).slice(-count);
     }
     return rows.map((r) => {
@@ -271,7 +376,7 @@ const Api = (() => {
   }
 
   // 예비 출처: 금융위원회 주식시세정보 일봉 (거래소 공식, 영업일 다음 날 오후에 나옴, 수정주가 아님)
-  let krSource = "naver";
+
   async function fscDaily(code, count, from, now) {
     const items = await fscGet("price", { likeSrtnCd: code, beginBasDt: ymd(from), endBasDt: ymd(now), numOfRows: String(Math.min(3000, count + 50)) });
     const n = (v) => Number(v);
@@ -472,5 +577,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, krSourceNow: () => krSource };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

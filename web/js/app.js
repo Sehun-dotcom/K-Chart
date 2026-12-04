@@ -286,6 +286,15 @@ function decimalsFor(price) {
   return 4;
 }
 
+// 상태 줄 끝: 코인은 업비트 응답 그룹, 주식은 데이터 출처
+function sourceNote(market, unit) {
+  if (!isStock(market)) return Api.groupNote();
+  const src = Api.krSourceNow(unit);
+  if (src === "krx") return " · ⚠ 네이버 안 됨 → 거래소 공식 시세 (하루 늦음, 수정주가 아님)";
+  if (unit === "1h") return src === "yahoo" ? " · 1시간봉 야후 (약 2년, 정규장)" : " · ⚠ 야후 안 됨 → 네이버 60분봉 (최근 약 1주일)";
+  return " · 네이버 (수정주가)";
+}
+
 function setStatus(text, isError = false) {
   statusEl.textContent = text;
   statusEl.classList.toggle("error", isError);
@@ -313,9 +322,7 @@ async function loadChart() {
     loadBreakouts(); // 시간대별 돌파 강도 (켜져 있을 때만)
     const show = phone.matches ? 70 : 150; // 폰은 화면이 좁아 처음에 보이는 봉 수를 줄인다 (캔들이 잘 보이게)
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
-    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${isStock(market)
-      ? (Api.krSourceNow() === "krx" ? " · ⚠ 네이버 안 됨 → 거래소 공식 시세 (하루 늦음, 수정주가 아님)"
-        : ` · 네이버 (수정주가)${unit === "1h" ? " · 60분봉은 최근 약 1주일만" : ""}`) : Api.groupNote()}`);
+    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${sourceNote(market, unit)}`);
     if (isStock(market)) { loadStockBasic(market); renderKrFlowPanel(); loadKrFlowPanel(); loadFinPanel(); }
   } catch (e) {
     if (seq !== state.seq) return;
@@ -346,7 +353,7 @@ async function pollChart() {
     }
     applyBars(bars);
     renderZones(); // 현재가가 움직이면 '위/아래' 구간이 바뀔 수 있다
-    setStatus(`캔들 갱신 ${nowText()}${Api.groupNote()}`);
+    setStatus(`캔들 갱신 ${nowText()}${sourceNote(state.market, state.unit)}`);
   } catch (e) {
     if (seq === state.seq) setStatus(e.message, true);
   } finally {

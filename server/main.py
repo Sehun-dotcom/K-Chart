@@ -174,10 +174,11 @@ YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart"
 
 
 @app.get("/api/us/chart")
-async def us_chart(symbol: str = Query(..., pattern=r"^[A-Z^.]{1,10}$"),
-                   range_: str = Query("1y", alias="range", pattern=r"^(3mo|6mo|1y|2y)$")):
-    """미국 ETF 일봉 (야후, 키 없음, 비공식). 테마 해외 흐름 비교용."""
-    return await naver_get(symbol, {"interval": "1d", "range": range_}, base=YAHOO_CHART)
+async def us_chart(symbol: str = Query(..., pattern=r"^[A-Z0-9^.]{1,12}$"),
+                   range_: str = Query("1y", alias="range", pattern=r"^(5d|3mo|6mo|1y|2y|730d)$"),
+                   interval: str = Query("1d", pattern=r"^(1d|60m)$")):
+    """야후 차트 (키 없음, 비공식). 미국 ETF 일봉(테마 비교) / 국내 주식 1시간봉(005930.KS, 약 2년)."""
+    return await naver_get(symbol, {"interval": interval, "range": range_}, base=YAHOO_CHART)
 
 
 DATA_GO_KR = "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList"
