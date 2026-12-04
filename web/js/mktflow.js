@@ -1,7 +1,7 @@
 // 시장 수급 (코스피): 외국인 현물·선물 조합, 베이시스, 미결제약정, 오늘 프로그램 매매. 글로만 보여 준다.
 // 모두 '후보' 해석이다. 조합별로 실제로 맞는지는 아직 검증하지 않았다.
 const MktFlow = (() => {
-  const STALE_MS = 120000; // 2분 지나면 다시 받는다
+  const STALE_MS = 60000; // 1분 지나면 다시 받는다
   let cache = null, at = 0, loading = false, err = "", open = false;
 
   const sgn = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)).toLocaleString("ko-KR");
@@ -58,6 +58,7 @@ const MktFlow = (() => {
   function plain(d, c0, c5, oi5, dLeft) {
     const r0 = d.rows[0], p = d.program, out = [];
     if (SAY[c0.name]) out.push(`오늘 외국인은 ${SAY[c0.name]}.`);
+    else out.push(`오늘 외국인은 ${c0.name.replace(" · ", ", ")} — 아직 한쪽으로 뚜렷하게 움직이지 않아요 (장중에는 값이 계속 바뀌어요).`);
     if (SAY[c5.name]) out.push(c5.name === c0.name ? "최근 5일도 같은 흐름이라 방향이 꾸준해요."
       : `다만 최근 5일로 보면 ${SAY[c5.name]}.`);
     if (p && p.date === r0.date) {
@@ -74,7 +75,14 @@ const MktFlow = (() => {
   function html(d) {
     const rows = d.rows;
     if (!rows.length) return `<div class="btc">시장 수급: 자료 없음</div>`;
-    const r0 = rows[0], c0 = combo(r0.spotForeign, r0.futForeign);
+    const r0 = rows[0];
+    // 화면의 그날 조합: 현물 1,000억·선물 1,000계약보다 작으면 '보합'으로 본다 (장중에 0 근처에서 부호가 자주 바뀜)
+    const SMALL_SPOT = 1000, SMALL_FUT = 1000;
+    const smallS = Math.abs(r0.spotForeign) < SMALL_SPOT, smallF = r0.futForeign == null || Math.abs(r0.futForeign) < SMALL_FUT;
+    const c0 = smallS || smallF ? { name: smallS && smallF ? "현물·선물 모두 보합" : smallS ? `현물 보합 · 선물 ${r0.futForeign > 0 ? "매수" : "매도"}`
+        : `현물 ${r0.spotForeign > 0 ? "매수" : "매도"} · 선물 보합`,
+        note: `방향 약함 (현물 ±${SMALL_SPOT.toLocaleString("ko-KR")}억, 선물 ±${SMALL_FUT.toLocaleString("ko-KR")}계약 안은 보합으로 봄)` }
+      : combo(r0.spotForeign, r0.futForeign);
     const last5 = rows.slice(0, 5);
     const sum = (k) => last5.reduce((a, r) => a + (r[k] ?? 0), 0);
     const s5 = sum("spotForeign"), f5 = sum("futForeign"), c5 = combo(s5, f5);
@@ -122,7 +130,7 @@ const MktFlow = (() => {
         .finally(() => { loading = false; at = Date.now(); rerender?.(); });
     }
     if (cache) return html(cache) + (err ? `<p class="dim">시장 수급 새로 받기 실패: ${err}</p>` : "");
-    if (err) return `<div class="btc">시장 수급을 못 받음: ${err} (2분 뒤 다시 시도)</div>`;
+    if (err) return `<div class="btc">시장 수급을 못 받음: ${err} (1분 뒤 다시 시도)</div>`;
     return `<div class="btc">시장 수급 불러오는 중…</div>`;
   }
 
