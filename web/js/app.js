@@ -315,7 +315,7 @@ async function loadChart() {
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${isStock(market)
       ? ` · 네이버 (수정주가)${unit === "1h" ? " · 60분봉은 최근 약 1주일만" : ""}` : Api.groupNote()}`);
-    if (isStock(market)) loadStockBasic(market);
+    if (isStock(market)) { loadStockBasic(market); renderKrFlowPanel(); loadKrFlowPanel(); }
   } catch (e) {
     if (seq !== state.seq) return;
     // 연결이 잠깐 끊겨도 멈춰 있지 않도록 잠시 뒤 스스로 다시 받는다.
@@ -688,6 +688,72 @@ async function pollTickers() {
   } finally {
     listBusy = false;
   }
+}
+
+// ---------- 주식: 외국인·기관 수급 (오른쪽 패널 '지표' 탭 맨 위, 글로만) ----------
+// 데이터는 네이버 일별 순매수 수량 (기관 = 연기금 포함 합계). 장중에는 1분마다, 장 마감 뒤에는 한 번만 받는다.
+const KRF_DAYS = 20;
+let krf = { code: null, rows: null, at: 0, busy: false, error: null };
+
+async function loadKrFlowPanel(force = false) {
+  if (!isStock() || krf.busy || document.hidden) return;
+  const code = state.market.slice(4);
+  const fresh = krf.code === code && krf.rows && (!Api.krMarketOpen() || Date.now() - krf.at < 60000);
+  if (fresh && !force) return;
+  krf.busy = true;
+  try {
+    const rows = await Api.getKrTrend(code, KRF_DAYS);
+    krf = { code, rows, at: Date.now(), busy: false, error: null };
+  } catch (e) {
+    krf = { code, rows: null, at: 0, busy: false, error: e.message };
+  }
+  renderKrFlowPanel();
+}
+setInterval(loadKrFlowPanel, 15000); // 실제 조회는 위 조건(장중 1분)일 때만
+
+function renderKrFlowPanel() {
+  const el = $("krf-text");
+  if (!isStock()) { el.innerHTML = ""; return; }
+  const code = state.market.slice(4);
+  if (krf.code !== code || !krf.rows) {
+    el.innerHTML = `<small class="note">${krf.code === code && krf.error ? `조회 실패: ${krf.error}` : "불러오는 중…"}</small>`;
+    return;
+  }
+  const rows = krf.rows.filter((r) => r.volume); // 최신 날짜가 먼저
+  if (!rows.length) { el.innerHTML = `<small class="note">수급 자료 없음</small>`; return; }
+  const r0 = rows[0];
+  const shares = (n) => (n == null ? "-" : `${n > 0 ? "+" : ""}${n.toLocaleString("ko-KR")}주`);
+  const eok = (won) => `${won > 0 ? "+" : ""}${(won / 1e8).toLocaleString("ko-KR", { maximumFractionDigits: 0 })}억`;
+  const cls = (n) => (n > 0 ? "up" : n < 0 ? "down" : "");
+  // 같은 방향 연속 일수 (최근 날짜부터)
+  const streak = (k) => {
+    const sign = Math.sign(r0[k] ?? 0);
+    let n = 0;
+    for (const r of rows) { if (sign && Math.sign(r[k] ?? 0) === sign) n++; else break; }
+    return sign ? `${n}일 연속 순${sign > 0 ? "매수" : "매도"}` : "0";
+  };
+  const sum = (k, n) => rows.slice(0, n).reduce((a, r) => a + (r[k] ?? 0), 0);
+  const amt = (k, n) => rows.slice(0, n).reduce((a, r) => a + (r[k] ?? 0) * (r.close ?? 0), 0);
+  let both = 0;
+  for (const r of rows) { if (r.foreign > 0 && r.organ > 0) both++; else break; }
+  const min = (reco?.cfg?.krMinRatio ?? 2) / 100;
+  const meet = r0.foreign / r0.volume >= min && r0.organ / r0.volume >= min;
+  const state0 = KrFlow.finality(r0.date, Api.krMarketOpen() ? "OPEN" : "CLOSE");
+  const who = [["foreign", "외국인"], ["organ", "기관"], ["individual", "개인"]];
+  const d = (s) => `${Number(s.slice(4, 6))}/${Number(s.slice(6, 8))}`;
+  el.innerHTML = `<div><b>${d(r0.date)}</b> <small class="${state0 === "잠정" ? "broken" : "dim"}">${state0}</small>
+      <small class="dim">거래량 ${r0.volume.toLocaleString("ko-KR")}주</small></div>
+    ${who.map(([k, name]) => `<div class="krf-row"><b>${name}</b>
+      <span class="${cls(r0[k])}">${shares(r0[k])} <small class="dim">(거래량의 ${((r0[k] ?? 0) / r0.volume * 100).toFixed(1)}%)</small></span>
+      <small>${streak(k)}${k !== "individual" ? ` · 5일 ${eok(amt(k, 5))} · 20일 ${eok(amt(k, rows.length))}` : ""}</small></div>`).join("")}
+    <div><b>외국인·기관 함께 순매수</b> ${both}일 연속
+      <small>${meet ? "✓" : "✗"} 추천 탭 '국내 수급' 조건 (각각 그날 거래량의 ${(min * 100).toFixed(0)}% 이상)</small></div>
+    <details><summary class="dim">최근 10일</summary><table><thead><tr><th>날짜</th><th>종가</th><th>외국인</th><th>기관</th><th>개인</th></tr></thead><tbody>
+      ${rows.slice(0, 10).map((r) => `<tr><td>${d(r.date)}</td><td>${r.close?.toLocaleString("ko-KR") ?? "-"}</td>
+        ${["foreign", "organ", "individual"].map((k) => `<td class="${cls(r[k])}">${r[k] == null ? "-" : (r[k] / 1000).toLocaleString("ko-KR", { maximumFractionDigits: 0 })}</td>`).join("")}</tr>`).join("")}
+    </tbody></table><small class="dim">단위 천 주</small></details>
+    <small class="note">기관 = 연기금 포함 합계 (네이버는 연기금 구분 없음). 금액은 수량 × 그날 종가로 낸 대략값.
+      최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정'.</small>`;
 }
 
 // ---------- 주식 목록 (네이버) ----------

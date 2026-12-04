@@ -178,7 +178,8 @@ function krTable(results) {
   const rows = results.map((c, i) => {
     const main = `<tr data-kr="${c.code}">
       <td class="rank">${i + 1}</td>
-      <td><b>${esc(c.name)}</b><small>${c.code} · ${c.market === "KOSPI" ? "코스피" : "코스닥"} · ${esc(c.sector ?? "")}</small></td>
+      <td><b>${esc(c.name)}</b> <button class="kr-go" data-go="${c.code}" title="이 종목 차트 열기">차트</button>
+        <small>${c.code} · ${c.market === "KOSPI" ? "코스피" : "코스닥"} · ${esc(c.sector ?? "")}</small></td>
       <td class="num">${c.price?.toLocaleString("ko-KR") ?? "-"}<small class="${c.changeRate > 0 ? "up" : c.changeRate < 0 ? "down" : ""}">${fmtPct(c.changeRate)}</small></td>
       <td class="num score">${c.days}일</td>
       <td class="num">${krPct(c.fr)}<small>${krNum(c.rows[0].foreign)}주</small></td>
@@ -202,7 +203,7 @@ function krTable(results) {
       <th>외+기 금액</th><th>기준</th></tr></thead>
     <tbody>${rows}</tbody></table>
     <p class="dim">비율 = 그날 순매수 수량 ÷ 그날 거래량. 금액은 순매수 수량 × 종가로 낸 대략값.
-      모두 '후보'이며 매수/매도 신호가 아닙니다. 줄을 누르면 최근 10일 수급을 펼칩니다.</p>`;
+      모두 '후보'이며 매수/매도 신호가 아닙니다. 줄을 누르면 최근 10일 수급을 펼치고, [차트]를 누르면 그 종목 차트로 갑니다.</p>`;
 }
 
 // ---------- 성과 기록 ----------
@@ -352,6 +353,24 @@ $("reco-run").addEventListener("click", async () => {
 
 // 후보를 누르면 그 코인 차트로 이동 (상승 정렬은 1시간봉, 과매도 반등은 4시간봉으로)
 $("reco-result").addEventListener("click", (e) => {
+  const go = e.target.closest("[data-go]"); // 국내 수급: 그 종목 차트로 (주식 목록으로 바꾸고 수급 글이 있는 지표 탭)
+  if (go) {
+    const c = reco.last.krflow?.results.find((x) => x.code === go.dataset.go);
+    const market = `KRX-${go.dataset.go}`;
+    if (c) state.stockInfo.set(market, { market, korean_name: c.name, kr: c.market });
+    if (!isStock()) state.unit = stockUnit();
+    state.market = market;
+    state.asset = "stock";
+    store.set("asset", "stock");
+    store.set("market", market);
+    rememberStock(market);
+    setView("chart");
+    setPanelTab("ind");
+    loadStocks(true);
+    renderList();
+    loadChart();
+    return;
+  }
   const kr = e.target.closest("tr[data-kr]"); // 국내 수급: 펼치기/접기
   if (kr) { reco.krOpen = reco.krOpen === kr.dataset.kr ? null : kr.dataset.kr; renderReco(); return; }
   const tr = e.target.closest("tr[data-market]");

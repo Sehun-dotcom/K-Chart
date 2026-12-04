@@ -165,6 +165,16 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 /* 봉 버튼: 코인 15분·1시간·4시간·일 / 주식 1시간(60분)·일·주 */
 body:not(.stock) #units button[data-unit="1w"],
 body.stock #units button[data-unit="15m"], body.stock #units button[data-unit="4h"] { display: none; }
+body:not(.stock) .stock-only { display: none; }
+#krf-box { margin-bottom: 14px; }
+#krf-text .broken { color: var(--up); font-weight: 600; }
+#krf-text .krf-row { display: grid; grid-template-columns: 44px 1fr; gap: 2px 6px; margin: 4px 0; font-size: 12px; }
+#krf-text .krf-row small { grid-column: 2; }
+#krf-text table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 4px; }
+#krf-text td, #krf-text th { text-align: right; padding: 2px 3px; border-bottom: 1px solid var(--bg-soft); font-weight: 400; }
+#krf-text td:first-child, #krf-text th:first-child { text-align: left; }
+#reco .kr-go { font-size: 11px; padding: 1px 6px; margin-left: 4px; border: 1px solid var(--line-strong); border-radius: 3px;
+  background: var(--bg); cursor: pointer; }
 /* 오른쪽 패널 탭 */
 #ptabs { display: flex; gap: 2px; margin: 16px 0 12px; border-bottom: 1px solid var(--line); }
 #ptabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 0;
@@ -230,6 +240,7 @@ body.stock #units button[data-unit="15m"], body.stock #units button[data-unit="4
   #list-head { grid-template-columns: 1fr 100px 66px; padding-left: 48px; }
   #toggles label, #panel .tg { min-height: 44px; font-size: 14px; }
   #ptabs button, #assets button { min-height: 44px; font-size: 14px; }
+  #reco .kr-go { min-height: 36px; padding: 4px 10px; }
   #panel input[type="checkbox"] { width: 20px; height: 20px; }
   #presets-slot #presets { margin: 4px 0 12px; padding: 0; border: 0; flex-wrap: wrap; gap: 6px; }
   #presets-slot #presets button { flex: 1; min-height: 44px; font-size: 14px;
