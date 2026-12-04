@@ -75,14 +75,14 @@ const MktFlowBt = (() => {
     const saved = Object.keys(JSON.parse(localStorage.getItem("krFutFlow") ?? "{}")).length;
     return `<div class="bt-units">기간: <label><input type="radio" name="mkt-long" data-mktlong="0" ${long ? "" : "checked"}> 약 2.5년
       <small class="dim">(다음, 선물 계약, 약 5초)</small></label>
-      <label><input type="radio" name="mkt-long" data-mktlong="1" ${long ? "checked" : ""}> 2015년부터
+      <label><input type="radio" name="mkt-long" data-mktlong="1" ${long ? "checked" : ""}> 2016년 5월부터
       <small class="dim">(네이버, 선물 억원. 하루씩 받아 처음엔 몇 분, 이후 기기에 저장${saved ? ` · 저장된 날 ${saved}일` : ""})</small></label></div>`;
   }
 
   function render() {
     if (!result || result.long !== long) return picker() + `<p class="dim">'검색 시작'을 누르면 코스피200 선물 투자자별 순매수와 코스피 현물 외국인 순매수·
       지수 시가/종가·베이시스를 받아, 외국인 현물·선물 조합이 나온 날 뒤 코스피를 계산합니다.
-      ${long ? "2015년부터는 선물 수급을 하루씩 받아 처음 한 번은 몇 분 걸립니다 (중간에 멈춰도 받은 날은 저장)." : ""}</p>`;
+      ${long ? "2016년 5월부터는 선물 수급을 하루씩 받아 처음 한 번은 몇 분 걸립니다 (중간에 멈춰도 받은 날은 저장)." : ""}</p>`;
     const r = result, fu = r.long ? "억원" : "계약";
     return picker() + `<p class="dim">받은 시각 ${r.at.toLocaleTimeString("ko-KR")} · ${md(r.from)} ~ ${md(r.to)} · 신호 날 ${r.base.n}일
         · 앞/뒤 절반 기준 ${md(r.mid)}</p>

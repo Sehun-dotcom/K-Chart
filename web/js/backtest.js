@@ -45,6 +45,11 @@ const Backtest = (() => {
     { id: "vol", name: "거래량 늘었을 때만", desc: (c) => `신호 봉 거래량 ≥ 직전 20봉 평균 × ${c.volBoost}` },
     { id: "brk", name: "고점 돌파일 때만", desc: (c) => `신호 봉 종가 > 직전 ${c.breakoutBars}봉 최고가` },
     { id: "zone", name: "위 매물대 여유 있을 때만", desc: (c) => `바로 위 강한 매물대까지 ${c.zoneRoomPct}% 이상 (없으면 통과)` },
+    // 주식만: 신호 날 코스피 외국인 현물·선물 조합 (시장 수급). '위 조건 모두'에는 넣지 않는다
+    { id: "mfNoSell", only: "stock", extra: true, name: "외국인 현선 동반 매도 아닐 때만",
+      desc: "신호 날 코스피 외국인 현물·선물 순매수가 둘 다 마이너스는 아닐 때 (시장 수급 검증에서 동반 매도 뒤가 약했음)" },
+    { id: "mfBuy", only: "stock", extra: true, name: "외국인 현선 동반 매수일 때만",
+      desc: "신호 날 코스피 외국인 현물·선물 순매수가 둘 다 플러스일 때" },
   ];
 
   let data = null;     // 마지막으로 받은 봉 { key, units, coins, btc, btc4h, at }
@@ -67,6 +72,17 @@ const Backtest = (() => {
     }
     const index = {};
     for (const kr of ["KOSPI", "KOSDAQ"]) index[kr] = await Api.getKrIndex(kr, cfg.btBars + 60);
+    // 시장 수급 (필터용): 2015년부터 저장된 값이 있으면 그것(새 날만 받음), 없으면 다음 약 2.5년
+    let mf = null, mfNote = "";
+    try {
+      const long = Object.keys(JSON.parse(localStorage.getItem("krFutFlow") ?? "{}")).length > 0;
+      const rows = await Api.getMarketFlowHistory((note) => onProgress(0, list.length, { korean_name: `시장 수급 ${note}` }),
+        { long, isCancelled });
+      if (!rows) return null;
+      mf = new Map(rows.filter((r) => r.spotForeign != null && r.futForeign != null && !r.today)
+        .map((r) => [r.date, { s: r.spotForeign, f: r.futForeign }]));
+      mfNote = `${long ? "2016년 5월부터 (저장된 값)" : "약 2.5년 (다음, 그 전 신호는 시장 수급 필터에서 빠짐)"}`;
+    } catch (e) { mfNote = `못 받음 (${e.message})`; }
     const coins = [];
     for (let i = 0; i < list.length; i++) {
       if (isCancelled()) return null;
@@ -78,7 +94,7 @@ const Backtest = (() => {
       coins.push({ market: `KRX-${s.code}`, name: s.name, kr: s.kr, bars: { "1d": daily, "1w": Api.krWeekly(daily) }, bench: index[s.kr] });
     }
     onProgress(list.length, list.length, null);
-    return { key: keyOf(cfg), asset: "stock", units: ["1d"], at: new Date(), coins, index };
+    return { key: keyOf(cfg), asset: "stock", units: ["1d"], at: new Date(), coins, index, mf, mfNote };
   }
 
   // ---------- 데이터 받기 ----------
@@ -151,7 +167,7 @@ const Backtest = (() => {
 
   function evaluate(d, cfg) {
     const P = PROFILES[d.asset];
-    const out = { units: {}, at: d.at, coins: d.coins.length, asset: d.asset };
+    const out = { units: {}, at: d.at, coins: d.coins.length, asset: d.asset, mfNote: d.mfNote };
     // 시장 추세(필터)와 비교 대상 봉: 코인 = BTC (4시간봉 추세, 같은 봉 수익률) / 주식 = 그 종목 시장 지수 일봉
     const btcTrend = d.asset === "coin" ? (d.btc["4h"]?.length ? trendState(d.btc["4h"]) : null) : null;
     const idxTrend = d.asset === "stock"
@@ -195,6 +211,9 @@ const Backtest = (() => {
             brk: Number.isFinite(prevHigh) ? s.price > prevHigh : null,
             zone: s.side === "buy" ? (!zone || (zone.low / s.price - 1) * 100 >= cfg.zoneRoomPct) : null,
           };
+          const m = d.mf?.get(new Date(bars[s.i].time * 1000).toISOString().slice(0, 10));
+          f.mfNoSell = m ? !(m.s < 0 && m.f < 0) : null;
+          f.mfBuy = m ? m.s > 0 && m.f > 0 : null;
           trades.push({ market: coin.market, name: coin.name, kr: coin.kr, unit: u, kind: s.kind, side: s.side,
             t: bars[s.i].time, entry: bars[e].open, r, f });
         }
@@ -236,9 +255,10 @@ const Backtest = (() => {
     const rows = [row(kindDef.name, all, null)];
     if (kindDef.side === "buy") {
       const u = all[0]?.unit ?? "";
-      const fs = FILTERS.filter((f) => f.id !== "htf" || u !== P.htfUnit);
+      const fs = FILTERS.filter((f) => (f.id !== "htf" || u !== P.htfUnit) && (!f.only || f.only === curAsset()));
       for (const f of fs) rows.push(row(`+ ${nameOf(f)}`, all.filter((t) => t.f[f.id] === true), f));
-      if (fs.length > 1) rows.push(row("+ 위 조건 모두", all.filter((t) => fs.every((f) => t.f[f.id] === true)), { id: "all" }));
+      const core = fs.filter((f) => !f.extra);
+      if (core.length > 1) rows.push(row("+ 위 조건 모두", all.filter((t) => core.every((f) => t.f[f.id] === true)), { id: "all" }));
     }
     return rows;
   }
@@ -290,7 +310,7 @@ const Backtest = (() => {
     const P = PROFILES[result.asset];
     const fee = feeOf(cfg);
     let html = unitPicker() + `<p class="dim">받은 시각 ${result.at.toLocaleTimeString("ko-KR")} · ${P.what} ${result.coins}개
-      · ${result.asset === "stock" ? "왕복 비용(수수료+거래세)" : "수수료 왕복"} ${fee}% 반영 (매수 후보만) · 조건 설정을 바꾸면 받은 봉으로 바로 다시 계산합니다</p>`;
+      · ${result.asset === "stock" ? "왕복 비용(수수료+거래세)" : "수수료 왕복"} ${fee}% 반영 (매수 후보만)${result.mfNote ? ` · 시장 수급 필터: ${result.mfNote}` : ""} · 조건 설정을 바꾸면 받은 봉으로 바로 다시 계산합니다</p>`;
     for (const u of Object.keys(result.units)) {
       const ur = result.units[u];
       const [h1, h2] = HOLD[u];

@@ -571,7 +571,7 @@ const Api = (() => {
 
   // 시장 수급 검증용 과거 자료 (날짜순, 오래된 것 먼저). onStep(글, 한 것, 전체)
   //  - 짧게(기본): 선물 투자자별 = 다음 (계약). 지금 상장된 월물만 남아 있어 약 2.5년
-  //  - 길게(long): 선물 투자자별 = 네이버 (억원) 2015년부터. 하루 1번 요청이라 처음엔 몇 분 → 기기에 저장(krFutFlow), 다음부터는 새 날만
+  //  - 길게(long): 선물 투자자별 = 네이버 (억원) 2015년부터 (단 다음 현물 투자자 금액은 2016-05-13부터라 실제 기간은 그때부터). 하루 1번 요청이라 처음엔 몇 분 → 기기에 저장(krFutFlow), 다음부터는 새 날만
   //  현물(다음, 억원)·코스피 시가/종가(네이버)·베이시스(네이버, 있는 기간만)는 같은 기간으로 받는다.
   async function getMarketFlowHistory(onStep, { long = false, isCancelled } = {}) {
     const num = (v) => typeof v === "number" ? v : Number(String(v ?? "").replace(/[,+]/g, "")) || 0;
@@ -600,7 +600,7 @@ const Api = (() => {
       const j = await get("kr/daum", { kind: "kospidays", size: "100", page: String(p) });
       onStep?.(`현물 ${p}쪽`);
       const rows = j.data ?? [];
-      for (const r of rows) spot.set(day10(r.date), { spotForeign: num(r.foreignStraightPurchasePrice) / 1e8, spotInst: num(r.institutionStraightPurchasePrice) / 1e8 });
+      for (const r of rows) if (num(r.foreignStraightPurchasePrice) || num(r.institutionStraightPurchasePrice)) spot.set(day10(r.date), { spotForeign: num(r.foreignStraightPurchasePrice) / 1e8, spotInst: num(r.institutionStraightPurchasePrice) / 1e8 });
       if (!rows.length || day10(rows.at(-1).date) < from) break;
     }
     const prices = async (code) => {
