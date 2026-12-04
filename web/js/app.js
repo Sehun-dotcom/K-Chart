@@ -314,7 +314,8 @@ async function loadChart() {
     const show = phone.matches ? 70 : 150; // 폰은 화면이 좁아 처음에 보이는 봉 수를 줄인다 (캔들이 잘 보이게)
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${isStock(market)
-      ? ` · 네이버 (수정주가)${unit === "1h" ? " · 60분봉은 최근 약 1주일만" : ""}` : Api.groupNote()}`);
+      ? (Api.krSourceNow() === "krx" ? " · ⚠ 네이버 안 됨 → 거래소 공식 시세 (하루 늦음, 수정주가 아님)"
+        : ` · 네이버 (수정주가)${unit === "1h" ? " · 60분봉은 최근 약 1주일만" : ""}`) : Api.groupNote()}`);
     if (isStock(market)) { loadStockBasic(market); renderKrFlowPanel(); loadKrFlowPanel(); loadFinPanel(); }
   } catch (e) {
     if (seq !== state.seq) return;

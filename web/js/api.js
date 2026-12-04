@@ -242,7 +242,17 @@ const Api = (() => {
     const now = kstNow();
     const days = unit === "1h" ? 40 : Math.ceil(count * daysPerBar + 10);
     const from = new Date(now.getTime() - days * 86400 * 1000);
-    const rows = await get("kr/candles", { code: market.slice(4), unit: kind, start: `${ymd(from)}0000`, end: `${ymd(now)}2359` });
+    let rows;
+    try {
+      rows = await get("kr/candles", { code: market.slice(4), unit: kind, start: `${ymd(from)}0000`, end: `${ymd(now)}2359` });
+      krSource = "naver";
+    } catch (e) {
+      // 네이버가 안 되면 일봉·주봉은 거래소 공식 시세(금융위원회 주식시세정보)로. 하루 늦고 수정주가가 아니다
+      if (unit === "1h") throw e;
+      const daily = await fscDaily(market.slice(4), unit === "1w" ? count * 5 + 10 : count, from, now);
+      krSource = "krx";
+      return (unit === "1w" ? krWeekly(daily) : daily).slice(-count);
+    }
     return rows.map((r) => {
       let time;
       if (unit === "1h") { // "20261204090000" = 그 시간 시작 (한국 시간)
@@ -258,6 +268,19 @@ const Api = (() => {
       return { time, open: r.openPrice, high: r.highPrice, low: r.lowPrice, close,
         volume: r.accumulatedTradingVolume, value: close * r.accumulatedTradingVolume }; // 거래대금은 대략값
     }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time).slice(-count);
+  }
+
+  // 예비 출처: 금융위원회 주식시세정보 일봉 (거래소 공식, 영업일 다음 날 오후에 나옴, 수정주가 아님)
+  let krSource = "naver";
+  async function fscDaily(code, count, from, now) {
+    const items = await fscGet("price", { likeSrtnCd: code, beginBasDt: ymd(from), endBasDt: ymd(now), numOfRows: String(Math.min(3000, count + 50)) });
+    const n = (v) => Number(v);
+    return items.filter((x) => String(x.srtnCd).replace(/^A/, "") === code).map((x) => {
+      const d = x.basDt;
+      const close = n(x.clpr);
+      return { time: Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), 9) / 1000,
+        open: n(x.mkp), high: n(x.hipr), low: n(x.lopr), close, volume: n(x.trqu), value: n(x.trPrc) || close * n(x.trqu) };
+    }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time);
   }
 
   // 코스피·코스닥 지수 일봉 count개 (종목 일봉과 같은 모양, 오래된 것 -> 최신)
@@ -333,6 +356,7 @@ const Api = (() => {
   const FSC_URL = {
     krx: "https://apis.data.go.kr/1160100/service/GetKrxListedInfoService/getItemInfo",
     summ: "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2",
+    price: "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo",
   };
   async function fscGet(op, params) {
     let j;
@@ -342,7 +366,7 @@ const Api = (() => {
       let key = raw;
       try { key = decodeURIComponent(raw); } catch { /* 이미 풀린 키 */ }
       const r = await window.Capacitor.Plugins.CapacitorHttp.request({ method: "GET", url: FSC_URL[op],
-        params: { ...params, serviceKey: key, resultType: "json", numOfRows: "20" }, connectTimeout: 5000, readTimeout: 30000 });
+        params: { numOfRows: "20", ...params, serviceKey: key, resultType: "json" }, connectTimeout: 5000, readTimeout: 30000 });
       j = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
     } else {
       j = await get("kr/fsc", { op, ...params });
@@ -362,7 +386,7 @@ const Api = (() => {
       let list;
       try { list = await fscGet("krx", { likeSrtnCd: code }); }
       catch (e) {
-        if (/NOT_REGISTERED|등록되지 않은/.test(e.message)) throw new Error("data.go.kr에서 '금융위원회_KRX상장종목정보' 활용신청이 필요합니다 (키는 그대로)");
+        if (/NOT_REGISTERED|등록되지 않은/.test(e.message)) throw new Error("'금융위원회_KRX상장종목정보'를 아직 못 씀: 활용신청이 필요하거나, 신청 직후라 반영을 기다리는 중 (보통 1~2시간)");
         throw e;
       }
       const it = list.find((x) => String(x.srtnCd).replace(/^A/, "") === code);
@@ -448,5 +472,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, krSourceNow: () => krSource };
 })();

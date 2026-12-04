@@ -223,20 +223,25 @@ async def kr_export(hs: str = Query(..., pattern=r"^[0-9]{2,10}$"),
 FSC = {
     "krx": "https://apis.data.go.kr/1160100/service/GetKrxListedInfoService/getItemInfo",
     "summ": "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2",
+    "price": "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo",
 }
 
 
 @app.get("/api/kr/fsc")
-async def kr_fsc(op: str = Query(..., pattern=r"^(krx|summ)$"),
+async def kr_fsc(op: str = Query(..., pattern=r"^(krx|summ|price)$"),
                  likeSrtnCd: str | None = Query(None, pattern=r"^[0-9A-Z]{6}$"),
                  crno: str | None = Query(None, pattern=r"^[0-9]{13}$"),
-                 bizYear: str | None = Query(None, pattern=r"^[0-9]{4}$")):
+                 bizYear: str | None = Query(None, pattern=r"^[0-9]{4}$"),
+                 beginBasDt: str | None = Query(None, pattern=r"^[0-9]{8}$"),
+                 endBasDt: str | None = Query(None, pattern=r"^[0-9]{8}$"),
+                 numOfRows: int = Query(20, ge=1, le=3000)):
     """금융위원회 API 중계 (JSON 그대로)."""
     key = data_go_kr_key()
     if not key:
         raise HTTPException(400, "공공데이터포털 키 없음 (server/keys.local.json 의 dataGoKr)")
-    params = {"serviceKey": key, "resultType": "json", "numOfRows": 20}
-    for k, v in (("likeSrtnCd", likeSrtnCd), ("crno", crno), ("bizYear", bizYear)):
+    params = {"serviceKey": key, "resultType": "json", "numOfRows": numOfRows}
+    for k, v in (("likeSrtnCd", likeSrtnCd), ("crno", crno), ("bizYear", bizYear),
+                 ("beginBasDt", beginBasDt), ("endBasDt", endBasDt)):
         if v:
             params[k] = v
     for attempt in range(1, 4):
