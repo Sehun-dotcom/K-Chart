@@ -6,13 +6,13 @@
 // 이후 단계(차트 패턴, ABC, 엘리어트)도 TOOL_DEFS에 추가해 같은 틀을 쓴다.
 
 const TOOL_DEFS = [
-  { id: "trend", name: "추세선", desc: "최근 확정 저점 2개를 이은 지지선, 고점 2개를 이은 저항선" },
-  { id: "pattern", name: "차트 패턴", desc: "삼각형·웨지·플래그·박스 중 가장 최근 패턴 1개 (추세선 2개 + 돌파/무효/목표가)" },
-  { id: "abc", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
-  { id: "elliott", name: "엘리어트 파동", desc: "기본 규칙 3개를 지키는 가장 최근 1-5파와 뒤따르는 A-B-C" },
-  { id: "fib", name: "피보나치 되돌림", desc: "가장 최근 스윙 고점↔저점 구간의 38.2 / 50 / 61.8% 되돌림 가격 (두 점을 눌러 직접 찍기 가능)" },
-  { id: "rr", name: "손익비", desc: "진입·손절·목표 세 가격을 눌러 위험 %, 기대 %, 손익비, 그 뒤 어느 쪽에 먼저 닿았는지", plain: true },
-  { id: "ruler", name: "자 (몇 % 움직였나)", desc: "가격 칸을 두 번 눌러 두 점 사이 변화율·가격 차이·봉 수·시간을 잰다", plain: true },
+  { id: "trend", group: "ana", name: "추세선", desc: "최근 확정 저점 2개를 이은 지지선, 고점 2개를 이은 저항선" },
+  { id: "pattern", group: "ana", name: "차트 패턴", desc: "삼각형·웨지·플래그·박스 중 가장 최근 패턴 1개 (추세선 2개 + 돌파/무효/목표가)" },
+  { id: "abc", group: "ana", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
+  { id: "elliott", group: "ana", name: "엘리어트 파동", desc: "기본 규칙 3개를 지키는 가장 최근 1-5파와 뒤따르는 A-B-C" },
+  { id: "fib", group: "draw", name: "피보나치 되돌림", desc: "가장 최근 스윙 고점↔저점 구간의 38.2 / 50 / 61.8% 되돌림 가격 (두 점을 눌러 직접 찍기 가능)" },
+  { id: "rr", group: "draw", name: "손익비", desc: "진입·손절·목표 세 가격을 눌러 위험 %, 기대 %, 손익비, 그 뒤 어느 쪽에 먼저 닿았는지", plain: true },
+  { id: "ruler", group: "draw", name: "자 (몇 % 움직였나)", desc: "가격 칸을 두 번 눌러 두 점 사이 변화율·가격 차이·봉 수·시간을 잰다", plain: true },
 ];
 
 const Tools = (() => {
@@ -475,12 +475,27 @@ const Tools = (() => {
     return state.unit === "1d" ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
   }
 
+  const BOXES = { ana: "tool-box", draw: "draw-box" };
+  const GROUP_TAB = { ana: "분석", draw: "그리기" };
+  const groupOf = (id) => TOOL_DEFS.find((d) => d.id === id)?.group;
+
+  // 분석 탭과 그리기 탭에 각자 도구를 둔다. 도구는 두 탭을 합쳐 한 번에 하나만 켜진다.
+  // 설정·버튼·설명 글은 켜진 도구가 있는 탭에만 (아무것도 안 켜졌으면 분석 탭에 설정만).
   function renderControls() {
-    const box = $("tool-box");
-    box.innerHTML = TOOL_DEFS.map((d) => `<label class="tg" title="${d.desc}">
+    const active = groupOf(state.tool) ?? "ana";
+    for (const [g, boxId] of Object.entries(BOXES)) {
+      const other = state.tool && groupOf(state.tool) !== g
+        ? `<small class="note">지금 켜진 도구: ${TOOL_DEFS.find((d) => d.id === state.tool).name} (${GROUP_TAB[groupOf(state.tool)]} 탭).
+            여기서 다른 도구를 켜면 그것은 꺼집니다.</small>` : "";
+      $(boxId).innerHTML = TOOL_DEFS.filter((d) => d.group === g).map((d) => `<label class="tg" title="${d.desc}">
         <input type="checkbox" data-tool="${d.id}" ${state.tool === d.id ? "checked" : ""}> ${d.name}${d.plain ? "" : " <small>(후보)</small>"}
-      </label>`).join("")
-      + `<label class="tg"><input type="checkbox" id="tool-hide-ma" ${state.toolHideMA ? "checked" : ""}>
+      </label>`).join("") + other + (g === active ? controlsHtml() : "");
+    }
+    renderText();
+  }
+
+  function controlsHtml() {
+    return `<label class="tg"><input type="checkbox" id="tool-hide-ma" ${state.toolHideMA ? "checked" : ""}>
           도구 켜면 이동평균선 숨기기</label>`
       + (state.tool === "ruler" ? `<div class="tool-btns"><button id="ruler-clear">지우기</button></div>`
         : state.tool === "rr" ? `<div class="tool-btns"><button id="rr-now" title="진입가 = 지금 가격, 이어서 손절·목표를 누름">현재가에서 시작</button>
@@ -492,7 +507,6 @@ const Tools = (() => {
           <button id="tool-reset" title="끌어서 고친 자동 선을 원래대로">자동으로 되돌리기</button>
         </div>` : "")
       + `<div id="tool-text"></div>`;
-    renderText();
   }
 
   function lineText(name, l, cls) {
@@ -762,6 +776,7 @@ const Tools = (() => {
 
   function setTool(id) {
     state.tool = id; // 한 번에 하나만: 다른 도구를 켜면 이전 것은 꺼진다
+    if (id) setPanelTab(groupOf(id)); // 추천 탭에서 패턴을 켜고 오면 분석 탭을 보여준다
     drawing = null;
     measuring = null;
     rrDraft = null;
@@ -771,7 +786,8 @@ const Tools = (() => {
   }
 
   // ---------- 조작: 패널 ----------
-  $("tool-box").addEventListener("change", (e) => {
+  const onBoxes = (type, fn) => Object.values(BOXES).forEach((id) => $(id).addEventListener(type, fn));
+  onBoxes("change", (e) => {
     const t = e.target;
     if (t.dataset.tool) return setTool(t.checked ? t.dataset.tool : null);
     if (t.id === "tool-hide-ma") {
@@ -789,7 +805,7 @@ const Tools = (() => {
     }
   });
 
-  $("tool-box").addEventListener("click", (e) => {
+  onBoxes("click", (e) => {
     const t = e.target;
     if (t.id === "tool-draw") { drawing = drawing ? null : {}; renderControls(); redraw(); }
     if (t.id === "tool-reset") { overrides.delete(key()); refresh(); }

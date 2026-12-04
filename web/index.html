@@ -61,19 +61,33 @@
     <h3>현재 상태</h3>
     <div id="summary"></div>
     <div id="presets-slot"></div><!-- 폰: 헤더의 프리셋을 여기로 옮긴다 -->
-    <h3 id="h-ind">지표</h3>
-    <div id="toggles"></div>
-    <h3>매물대</h3>
-    <label class="tg"><input type="checkbox" id="zone-on"> 위·아래 가장 가까운 강한 구간</label>
-    <div id="zone-text"></div>
-    <h3>매수/매도 후보 <small>타점</small></h3>
-    <label class="tg"><input type="checkbox" id="sig-on"> 최근 후보 표시 (작은 화살표)</label>
-    <div id="sig-text"></div>
-    <h3>시간대별 돌파 강도</h3>
-    <label class="tg"><input type="checkbox" id="brk-on"> 15분·1시간·4시간·일 비교</label>
-    <div id="brk-text"></div>
-    <h3>분석 도구 <small>한 번에 하나</small></h3>
-    <div id="tool-box"></div>
+    <!-- 패널 탭: 지표(선·매물대·타점) / 분석(자동 해석 '후보') / 그리기(직접 재고 찍는 도구) -->
+    <div id="ptabs">
+      <button data-ptab="ind" class="on">지표</button>
+      <button data-ptab="ana">분석</button>
+      <button data-ptab="draw">그리기</button>
+    </div>
+    <div class="ptab" data-ptab="ind">
+      <h3 id="h-ind">지표</h3>
+      <div id="toggles"></div>
+      <h3>매물대</h3>
+      <label class="tg"><input type="checkbox" id="zone-on"> 위·아래 가장 가까운 강한 구간</label>
+      <div id="zone-text"></div>
+      <h3>매수/매도 후보 <small>타점</small></h3>
+      <label class="tg"><input type="checkbox" id="sig-on"> 최근 후보 표시 (작은 화살표)</label>
+      <div id="sig-text"></div>
+      <h3>시간대별 돌파 강도</h3>
+      <label class="tg"><input type="checkbox" id="brk-on"> 15분·1시간·4시간·일 비교</label>
+      <div id="brk-text"></div>
+    </div>
+    <div class="ptab" data-ptab="ana" hidden>
+      <h3>분석 도구 <small>자동 해석 '후보'</small></h3>
+      <div id="tool-box" data-group="ana"></div>
+    </div>
+    <div class="ptab" data-ptab="draw" hidden>
+      <h3>그리기·재기 <small>직접 찍는 도구</small></h3>
+      <div id="draw-box" data-group="draw"></div>
+    </div>
   </aside>
 
   <!-- 폰 화면 전용: 하단 버튼으로 코인 목록 / 오른쪽 패널을 아래에서 올라오는 패널로 연다 -->

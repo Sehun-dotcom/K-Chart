@@ -150,5 +150,14 @@ async def kr_trend(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$"), size: int =
     return await naver_get(f"stock/{code}/trend", {"pageSize": size})
 
 
+@app.middleware("http")
+async def no_stale_files(request, call_next):
+    """화면 파일은 매번 바뀌었는지 확인하게 한다 (git pull 뒤 예전 JS가 캐시에서 실행되는 것 방지)."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # 화면 파일 (맨 마지막에 등록해야 /api 경로를 가리지 않는다)
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

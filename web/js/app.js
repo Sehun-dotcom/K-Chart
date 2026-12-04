@@ -672,6 +672,18 @@ function openSheet(name) {
   if (name === "tools") panel.scrollTop = $("presets-slot").offsetTop - 8;
 }
 
+// 오른쪽 패널 탭: 지표 / 분석 / 그리기 (기기별로 마지막 탭 기억)
+function setPanelTab(name) {
+  for (const b of document.querySelectorAll("#ptabs button")) b.classList.toggle("on", b.dataset.ptab === name);
+  for (const el of document.querySelectorAll("#panel .ptab")) el.hidden = el.dataset.ptab !== name;
+  store.set("panelTab", name);
+}
+$("ptabs").addEventListener("click", (e) => {
+  const name = e.target.closest("button")?.dataset.ptab;
+  if (name) setPanelTab(name);
+});
+setPanelTab(store.get("panelTab", "ind"));
+
 $("mbar").addEventListener("click", (e) => {
   const name = e.target.closest("button")?.dataset.sheet;
   if (name) openSheet(sheet === name ? null : name); // 같은 버튼을 다시 누르면 닫힌다
