@@ -1,4 +1,5 @@
 {
   "_설명": "이 파일을 복사해 keys.local.json 으로 저장하고 값을 넣는다. keys.local.json 은 저장소에 올라가지 않는다 (.gitignore).",
-  "dataGoKr": "공공데이터포털 일반 인증키 (Decoding 키)"
+  "dataGoKr": "공공데이터포털 일반 인증키 (Decoding 키)",
+  "dataGoKr2": "(선택) 두 번째 인증키. 금융위원회 API에서 첫 키가 막히면 이 키로 다시 시도"
 }
