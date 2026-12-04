@@ -229,18 +229,31 @@ const Api = (() => {
   const ymd = (d) => `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
   const kstNow = () => new Date(Date.now() + 9 * 3600 * 1000); // 한국 시간을 UTC 필드로 읽는다
 
-  // 일봉 count개 (한 번에 받는다. 휴장일이 있어 달력 날짜는 넉넉히). 결과는 오래된 것 -> 최신, 오늘 봉(장중이면 진행 중) 포함.
+  // 주식 봉: 1d 일봉 / 1w 주봉 / 1h 60분봉. 한 번에 받는다 (휴장일이 있어 달력 날짜는 넉넉히).
+  // 60분봉은 네이버가 최근 약 1주일치만 준다. 결과는 오래된 것 -> 최신, 진행 중인 봉 포함.
+  const KR_UNITS = { "1d": ["day", 1.5], "1w": ["week", 7.5], "1h": ["minute60", 1] };
+  const STOCK_UNITS = Object.keys(KR_UNITS);
   async function krCandles(market, unit, count) {
-    if (unit !== "1d") throw new Error(`주식은 아직 일봉만 됩니다 (${unit})`);
+    if (!KR_UNITS[unit]) throw new Error(`주식에서 지원하지 않는 봉: ${unit}`);
+    const [kind, daysPerBar] = KR_UNITS[unit];
     const now = kstNow();
-    const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
-    const rows = await get("kr/candles", { code: market.slice(4), unit: "day", start: `${ymd(from)}0000`, end: `${ymd(now)}2359` });
+    const days = unit === "1h" ? 40 : Math.ceil(count * daysPerBar + 10);
+    const from = new Date(now.getTime() - days * 86400 * 1000);
+    const rows = await get("kr/candles", { code: market.slice(4), unit: kind, start: `${ymd(from)}0000`, end: `${ymd(now)}2359` });
     return rows.map((r) => {
-      const d = r.localDate; // "20261204"
-      // 코인 일봉과 같이 '그날 09:00 (한국 시간)'을 봉 시각으로 둔다
-      const time = Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), 9) / 1000;
-      return { time, open: r.openPrice, high: r.highPrice, low: r.lowPrice, close: r.closePrice,
-        volume: r.accumulatedTradingVolume, value: r.closePrice * r.accumulatedTradingVolume }; // 거래대금은 대략값
+      let time;
+      if (unit === "1h") { // "20261204090000" = 그 시간 시작 (한국 시간)
+        const t = r.localDateTime;
+        time = Date.UTC(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8), +t.slice(8, 10), +t.slice(10, 12)) / 1000;
+      } else {
+        const d = r.localDate; // 일봉: 그날 / 주봉: 그 주의 마지막 거래일
+        const day = Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), 9) / 1000;
+        // 일봉은 코인 일봉과 같이 '그날 09:00'. 주봉은 그 주 월요일 09:00 (주마다 시각이 일정하도록)
+        time = unit === "1w" ? day - ((new Date(day * 1000).getUTCDay() + 6) % 7) * 86400 : day;
+      }
+      const close = r.closePrice ?? r.currentPrice;
+      return { time, open: r.openPrice, high: r.highPrice, low: r.lowPrice, close,
+        volume: r.accumulatedTradingVolume, value: close * r.accumulatedTradingVolume }; // 거래대금은 대략값
     }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time).slice(-count);
   }
 
@@ -268,5 +281,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS };
 })();

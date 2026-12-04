@@ -162,8 +162,9 @@ body.reco-perf #reco-run, body.reco-perf #reco-progress, body.reco-perf #reco-se
 #assets button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 0;
   font-size: 13px; color: var(--text-dim); cursor: pointer; margin-bottom: -1px; }
 #assets button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
-/* 주식은 아직 일봉만: 다른 봉 버튼 숨김 */
-body.stock #units button:not([data-unit="1d"]) { display: none; }
+/* 봉 버튼: 코인 15분·1시간·4시간·일 / 주식 1시간(60분)·일·주 */
+body:not(.stock) #units button[data-unit="1w"],
+body.stock #units button[data-unit="15m"], body.stock #units button[data-unit="4h"] { display: none; }
 /* 오른쪽 패널 탭 */
 #ptabs { display: flex; gap: 2px; margin: 16px 0 12px; border-bottom: 1px solid var(--line); }
 #ptabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 0;

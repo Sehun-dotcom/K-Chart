@@ -472,7 +472,7 @@ const Tools = (() => {
   function fmtBarTime(t) {
     const d = new Date(t * 1000); // 한국 시간을 UTC처럼 넣어 두었으므로 UTC로 읽는다
     const md = `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-    return state.unit === "1d" ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+    return !hasClock(state.unit) ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
   }
 
   const BOXES = { ana: "tool-box", draw: "draw-box" };
@@ -654,7 +654,6 @@ const Tools = (() => {
       <small class="dim">도달은 마감 봉 ${dirText === "오름" ? "고가" : "저가"}, 무효는 마감 봉 종가 기준</small></div>`;
   }
 
-  const UNIT_SEC = { "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
   function fmtSpan(sec) {
     const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
     return [d && `${d}일`, h && `${h}시간`, m && `${m}분`].filter(Boolean).join(" ") || "0분";
@@ -677,7 +676,7 @@ const Tools = (() => {
         <small>가격 차이 ${chg >= 0 ? "+" : "-"}${fmtPrice(Math.abs(r.b.p - r.a.p))}</small></div>
       <div><b>두 점</b><small>시작 ${fmtBarTime(bars[ia].time)} · ${fmtPrice(r.a.p)}</small>
         <small>끝 ${fmtBarTime(bars[ib].time)} · ${fmtPrice(r.b.p)}</small></div>
-      <div><b>기간</b><small>${n}봉 · ${fmtSpan(n * UNIT_SEC[state.unit])}</small></div>
+      <div><b>기간</b><small>${n}봉 · ${fmtSpan(Math.abs(bars[ib].time - bars[ia].time))}</small></div>
       <div><b>그 사이 봉</b><small>최고가 ${fmtPrice(hi)} · 최저가 ${fmtPrice(lo)}</small>
         <small>최저 → 최고 ${fmtPct(hi / lo - 1)}</small>
         <small class="dim">끝점에서 시작점으로 되돌아가려면 ${fmtPct(back)}</small></div>${r.live ? "" : hint}`;

@@ -2,7 +2,9 @@
 // 3단계: 가격 아래 별도 칸에 거래량, RSI(25~30 구간 표시).
 // 4단계: 이동평균, VWMA100, 프리셋, 지표 토글(오른쪽 패널).
 
-const UNIT_NAMES = { "15m": "15분", "1h": "1시간", "4h": "4시간", "1d": "일" };
+const UNIT_NAMES = { "15m": "15분", "1h": "1시간", "4h": "4시간", "1d": "일", "1w": "주" };
+const COIN_UNITS = ["15m", "1h", "4h", "1d"];
+const hasClock = (unit) => unit !== "1d" && unit !== "1w"; // 봉 시각에 시:분을 쓰는 봉
 const CANDLE_COUNT = 800; // MA400이 화면 범위를 충분히 덮도록
 
 // 가격 칸에 그릴 수 있는 선. 얇고 흐리게 그린다.
@@ -311,7 +313,8 @@ async function loadChart() {
     loadBreakouts(); // 시간대별 돌파 강도 (켜져 있을 때만)
     const show = phone.matches ? 70 : 150; // 폰은 화면이 좁아 처음에 보이는 봉 수를 줄인다 (캔들이 잘 보이게)
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
-    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${isStock(market) ? " · 네이버 (수정주가)" : Api.groupNote()}`);
+    setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${isStock(market)
+      ? ` · 네이버 (수정주가)${unit === "1h" ? " · 60분봉은 최근 약 1주일만" : ""}` : Api.groupNote()}`);
     if (isStock(market)) loadStockBasic(market);
   } catch (e) {
     if (seq !== state.seq) return;
@@ -355,7 +358,7 @@ function updateHeader() {
   const m = marketInfo(state.market);
   $("name").textContent = m ? m.korean_name : state.market;
   $("market").textContent = isStock() ? `${state.market.slice(4)}${m?.kr ? ` · ${m.kr === "KOSDAQ" ? "코스닥" : "코스피"}` : ""}` : state.market;
-  document.body.classList.toggle("stock", isStock()); // 주식은 일봉만 (봉 버튼 숨김)
+  document.body.classList.toggle("stock", isStock()); // 봉 버튼: 코인 15분·1시간·4시간·일 / 주식 1시간(60분)·일·주
   for (const b of document.querySelectorAll("#units button")) {
     b.classList.toggle("on", b.dataset.unit === state.unit);
   }
@@ -506,7 +509,8 @@ function renderSignals() {
   if (sigKey !== lastSigKey) {
     lastSigKey = sigKey;
     const name = marketName(state.market);
-    if (Perf.addSignals(state.market, name, state.unit, bars, all) && typeof updatePerf === "function") updatePerf();
+    // 성과 기록은 코인만 (결과 계산이 업비트 15분봉 기준)
+    if (!isStock() && Perf.addSignals(state.market, name, state.unit, bars, all) && typeof updatePerf === "function") updatePerf();
   }
   sigMarkers.setMarkers(recent.map((s) => ({
     time: bars[s.i].time, position: s.side === "buy" ? "belowBar" : "aboveBar",
@@ -516,7 +520,7 @@ function renderSignals() {
   const fmtT = (t) => {
     const d = new Date(t * 1000);
     const md = `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-    return state.unit === "1d" ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+    return !hasClock(state.unit) ? md : `${md} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
   };
   el.innerHTML = (recent.length ? recent.slice().reverse().map((s) => `<div>
       <b style="color:${SIG_COLOR[s.side]}">${s.side === "buy" ? "▲ 매수" : "▼ 매도"} 후보 · ${s.name}</b>
@@ -539,7 +543,7 @@ async function loadBreakouts() {
   const market = state.market;
   try {
     const rows = [];
-    for (const u of isStock(market) ? ["1d"] : BRK_UNITS) { // 주식은 아직 일봉만
+    for (const u of isStock(market) ? Api.STOCK_UNITS : BRK_UNITS) { // 주식: 60분·일·주
       // 지금 차트의 봉은 이미 있으므로 그대로 쓰고, 나머지 시간대만 받는다
       const bars = u === state.unit && state.bars.length ? state.bars : await Api.getRecentCandles(market, u, 200);
       rows.push({ unit: u, r: Ind.breakout(bars) });
@@ -762,9 +766,9 @@ $("coins").addEventListener("click", (e) => {
   state.market = market;
   store.set("market", market);
   rememberStock(market);
-  // 주식은 일봉만. 코인으로 돌아오면 코인에서 보던 봉으로.
-  if (isStock()) state.unit = "1d";
-  else if (wasStock) state.unit = store.get("unit", "4h");
+  // 코인과 주식은 보던 봉을 따로 기억한다
+  if (isStock() && !wasStock) state.unit = stockUnit();
+  else if (!isStock() && wasStock) state.unit = store.get("unit", "4h");
   renderList();
   loadChart();
 });
@@ -836,13 +840,16 @@ $("units").addEventListener("click", (e) => {
   const unit = e.target.closest("button")?.dataset.unit;
   if (!unit || unit === state.unit) return;
   state.unit = unit;
-  if (!isStock()) store.set("unit", unit); // 코인에서 보던 봉만 기억
+  store.set(isStock() ? "unitStock" : "unit", unit);
   loadChart();
 });
 
 // ---------- 시작 ----------
+const stockUnit = () => { const u = store.get("unitStock", "1d"); return Api.STOCK_UNITS.includes(u) ? u : "1d"; };
+
 async function start() {
-  if (isStock()) state.unit = "1d";
+  if (isStock()) state.unit = stockUnit();
+  else if (!COIN_UNITS.includes(state.unit)) state.unit = "4h";
   updateHeader();
   if (state.asset === "stock" || isStock()) loadStocks(true);
   try {
