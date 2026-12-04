@@ -98,18 +98,21 @@ function renderReco() {
   renderForm();
 
   if (reco.mode === "bt") { $("reco-btc").innerHTML = ""; Backtest.render(reco.cfg); return; }
+  // 주식 모드: 맨 위에 시장 수급 (외국인 현물·선물 조합). 검색과 따로 받는다
+  const mkt = reco.mode === "strise" || reco.mode === "krflow"
+    ? MktFlow.box(() => { if (reco.view === "reco" && (reco.mode === "strise" || reco.mode === "krflow")) renderReco(); }) : "";
   const r = reco.last[reco.mode];
   if (!r) {
-    $("reco-btc").innerHTML = "";
+    $("reco-btc").innerHTML = mkt;
     $("reco-result").innerHTML = reco.running ? "" : `<p class="dim">'검색 시작'을 누르면 조회합니다.</p>`;
     return;
   }
 
-  $("reco-btc").innerHTML = r.mode === "theme" ? "" : r.mode === "krflow"
+  $("reco-btc").innerHTML = mkt + (r.mode === "theme" ? "" : r.mode === "krflow"
     ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
         · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
     : `<div class="btc ${r.btc.warn ? "warn" : ""}">
-    ${r.benchName ?? "비트코인 4시간 추세"}: <b>${r.btc.label}</b>${r.btc.warn ? " — 하락 추세에서는 후보도 함께 밀리기 쉽습니다" : ""}</div>`;
+    ${r.benchName ?? "비트코인 4시간 추세"}: <b>${r.btc.label}</b>${r.btc.warn ? " — 하락 추세에서는 후보도 함께 밀리기 쉽습니다" : ""}</div>`);
 
   const ex = Object.entries(r.excluded).map(([k, v]) => `${k} ${v}`).join(" · ");
   const head = `<p class="dim">기준 ${fmtTime(r.finishedAt)} (시작 ${fmtTime(r.startedAt)}) · 조회 ${r.checked}개

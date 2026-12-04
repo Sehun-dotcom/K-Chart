@@ -274,3 +274,11 @@ body:not(.stock) .stock-only { display: none; }
 .theme-table tr[data-theme] { cursor: pointer; }
 .theme-detail > td { padding: 6px 10px 10px; }
 #fin-text td small { display: block; font-size: 10px; }
+
+/* 시장 수급 (외국인 현물·선물) */
+.btc.mkt { line-height: 1.6; }
+.mkt-hint { margin: 2px 0 2px 12px; font-size: 12px; }
+.mkt-table { border-collapse: collapse; font-size: 12px; margin: 4px 0; }
+.mkt-table th, .mkt-table td { padding: 2px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mkt-table th { font-weight: 500; color: var(--text-dim); }
+.mkt-table td:first-child, .mkt-table th:first-child { text-align: left; }

@@ -170,6 +170,49 @@ async def kr_index(code: str = Query(..., pattern=r"^(KOSPI|KOSDAQ)$"),
                            base="https://api.stock.naver.com/chart/domestic/index")
 
 
+@app.get("/api/kr/idx")
+async def kr_idx(code: str = Query(..., pattern=r"^(FUT|KOSPI|KPI200)$"),
+                 kind: str = Query(..., pattern=r"^(integration|price|trend)$"),
+                 size: int = Query(20, ge=1, le=60), bizdate: str = Query("", pattern=r"^([0-9]{8})?$")):
+    """네이버 지수 정보: integration(오늘 투자자별·프로그램), price(일별 종가), trend(그날 투자자별 억원)."""
+    params = {"pageSize": size, "page": 1} if kind == "price" else ({"bizdate": bizdate} if bizdate else {})
+    return await naver_get(f"index/{code}/{kind}", params)
+
+
+DAUM = "https://m.finance.daum.net/api"
+DAUM_HEADERS = {"Referer": "https://m.finance.daum.net/", "User-Agent": "Mozilla/5.0 (Linux; Android 14) Mobile"}
+
+
+@app.get("/api/kr/daum")
+async def kr_daum(kind: str = Query(..., pattern=r"^(masters|futdays|kospidays)$"),
+                  code: str = Query("", pattern=r"^([A-Z0-9]{12})?$"), size: int = Query(20, ge=1, le=100)):
+    """다음 금융 (키 없음, 비공식). masters = 코스피200 선물 월물 목록, futdays = 월물 일별
+    (투자자별 순매수 계약·미결제약정), kospidays = 코스피 일별 (투자자별 순매수 원)."""
+    if kind == "masters":
+        path, params = "futures/masters", {}
+    elif kind == "futdays":
+        if not code:
+            raise HTTPException(400, "code 필요")
+        path, params = f"future/{code}/days", {"page": 1, "perPage": size, "pagination": "true"}
+    else:
+        path, params = "market_index/days", {"market": "KOSPI", "page": 1, "perPage": size, "pagination": "true"}
+    async with _naver_lock:
+        for attempt in range(1, 4):
+            try:
+                r = await naver.get(f"{DAUM}/{path}", params=params, headers=DAUM_HEADERS)
+            except httpx.TransportError:
+                await asyncio.sleep(0.5)
+                continue
+            await asyncio.sleep(0.05)
+            if r.status_code == 429:
+                await asyncio.sleep(1.0 * attempt)
+                continue
+            if r.status_code != 200:
+                raise HTTPException(r.status_code, r.text[:200])
+            return r.json()
+    raise HTTPException(503, "다음 연결 실패 (재시도 후에도 실패)")
+
+
 YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart"
 
 

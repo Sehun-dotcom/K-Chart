@@ -1,0 +1,106 @@
+// 시장 수급 (코스피): 외국인 현물·선물 조합, 베이시스, 미결제약정, 오늘 프로그램 매매. 글로만 보여 준다.
+// 모두 '후보' 해석이다. 조합별로 실제로 맞는지는 아직 검증하지 않았다.
+const MktFlow = (() => {
+  const STALE_MS = 120000; // 2분 지나면 다시 받는다
+  let cache = null, at = 0, loading = false, err = "", open = false;
+
+  const sgn = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)).toLocaleString("ko-KR");
+  const cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
+  const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  // 계약 → 억원 대략 (코스피200 선물 1계약 = 가격 × 25만 원)
+  const toEok = (contracts, price) => (contracts != null && price ? contracts * price * 250000 / 1e8 : null);
+
+  // 외국인 현물(억원) · 선물(계약) 방향 조합
+  function combo(spot, fut) {
+    if (spot == null || fut == null || !spot || !fut) return { name: "뚜렷하지 않음", note: "" };
+    if (spot > 0 && fut > 0) return { name: "현선 동반 매수", note: "방향성 매수 후보 (가장 센 조합)" };
+    if (spot < 0 && fut < 0) return { name: "현선 동반 매도", note: "방향성 매도 후보" };
+    if (spot > 0) return { name: "현물 매수 · 선물 매도", note: "헤지(종목은 사고 시장 하락은 막음) 또는 차익거래 후보" };
+    return { name: "현물 매도 · 선물 매수", note: "현물 정리 + 선물로 방향 유지, 또는 차익거래 청산 후보" };
+  }
+
+  // 다음 코스피200 선물 만기: 3·6·9·12월 둘째 목요일 (휴장일 미반영)
+  function nextExpiry(today) {
+    const [y0, m0] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
+    for (let k = 0; k < 6; k++) {
+      const m = m0 + k, y = y0 + Math.floor((m - 1) / 12), mm = ((m - 1) % 12) + 1;
+      if (mm % 3) continue;
+      const first = new Date(Date.UTC(y, mm - 1, 1)).getUTCDay();
+      const day = 1 + ((4 - first + 7) % 7) + 7;
+      const d = `${y}-${String(mm).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      if (d >= today) return d;
+    }
+    return null;
+  }
+
+  // 현물 매수·선물 매도일 때: 오늘 프로그램과 베이시스로 헤지/차익 쪽을 가늠
+  function hint(row, program) {
+    if (!(row.spotForeign > 0 && row.futForeign < 0)) return "";
+    const parts = [];
+    if (program && program.date === row.date) {
+      if (program.arb > 0 && program.arb >= Math.max(0, program.nonArb))
+        parts.push(`프로그램 차익 매수(${sgn(program.arb)}억)가 비차익보다 큼 → <b>차익거래 쪽</b> (만기·베이시스 축소 때 현물 매도로 풀릴 수 있음)`);
+      else if (program.nonArb > 0)
+        parts.push(`비차익 매수(${sgn(program.nonArb)}억)가 큼 → <b>종목 매수 + 선물 헤지 쪽</b> (시장보다 종목 선호)`);
+      else parts.push(`프로그램 차익 ${sgn(program.arb)}억 · 비차익 ${sgn(program.nonArb)}억 (둘 다 매수 아님 → 판단 보류)`);
+    } else parts.push("그날 프로그램 값 없음 (프로그램은 오늘 값만 받을 수 있음)");
+    if (row.basis != null) parts.push(`베이시스 ${row.basis >= 0 ? "+" : ""}${row.basis.toFixed(2)} ${row.basis > 0 ? "(선물이 비쌈 → 차익 매수가 생기기 쉬움)" : "(선물이 쌈 → 차익 매수 유인 적음)"}`);
+    return parts.join("<br>");
+  }
+
+  function html(d) {
+    const rows = d.rows;
+    if (!rows.length) return `<div class="btc">시장 수급: 자료 없음</div>`;
+    const r0 = rows[0], c0 = combo(r0.spotForeign, r0.futForeign);
+    const last5 = rows.slice(0, 5);
+    const sum = (k) => last5.reduce((a, r) => a + (r[k] ?? 0), 0);
+    const s5 = sum("spotForeign"), f5 = sum("futForeign"), c5 = combo(s5, f5);
+    const oi5 = rows[5]?.oi != null && r0.oi != null ? r0.oi - rows[5].oi : null;
+    const oi1 = rows[1]?.oi != null && r0.oi != null ? r0.oi - rows[1].oi : null;
+    const exp = nextExpiry(r0.date);
+    const dLeft = exp ? Math.round((Date.parse(exp) - Date.parse(r0.date)) / 86400000) : null;
+    const p = d.program;
+    const futEok = toEok(r0.futForeign, r0.futClose ?? r0.k200);
+    const table = `<table class="mkt-table"><tr><th>날짜</th><th>코스피</th><th>외국인 현물<br>억원</th><th>외국인 선물<br>계약</th>
+      <th>기관 선물<br>계약</th><th>베이시스</th><th>미결제약정</th></tr>${rows.slice(0, 7).map((r) => `<tr>
+      <td>${md(r.date)}${r.provisional ? " <small>잠정</small>" : ""}</td>
+      <td class="${cls(r.kospiPct)}">${r.kospiPct >= 0 ? "+" : ""}${r.kospiPct.toFixed(2)}%</td>
+      <td class="${cls(r.spotForeign)}">${sgn(r.spotForeign)}</td>
+      <td class="${cls(r.futForeign)}">${r.futForeign == null ? "-" : sgn(r.futForeign)}</td>
+      <td class="${cls(r.futInst)}">${r.futInst == null ? "-" : sgn(r.futInst)}</td>
+      <td>${r.basis == null ? "-" : (r.basis >= 0 ? "+" : "") + r.basis.toFixed(2)}</td>
+      <td>${r.oi == null ? "-" : r.oi.toLocaleString("ko-KR")}</td></tr>`).join("")}</table>
+      <p class="dim">현물 = 코스피 (다음), 선물 = 코스피200 선물 전체 월물 합 (다음, 계약). 1계약 ≈ 선물 가격 × 25만 원.
+      베이시스 = 선물 종가 − 코스피200 종가 (네이버, 끝난 날만). 미결제약정 = ${d.months.join(" + ")} 합.
+      오늘 18시 전 투자자별 값은 잠정.</p>`;
+    return `<div class="btc mkt">
+      <div>시장 수급 (외국인) ${md(r0.date)}${r0.provisional ? " 잠정" : ""}: <b>${c0.name}</b>
+        — 현물 <span class="${cls(r0.spotForeign)}">${sgn(r0.spotForeign)}억</span>,
+        선물 <span class="${cls(r0.futForeign)}">${r0.futForeign == null ? "-" : sgn(r0.futForeign) + "계약"}</span>${futEok != null ? ` (≈ ${sgn(futEok)}억)` : ""}
+        ${c0.note ? `<span class="dim">· ${c0.note}</span>` : ""}</div>
+      ${hint(r0, p) ? `<div class="mkt-hint">${hint(r0, p)}</div>` : ""}
+      <div>최근 5일 합: 현물 <span class="${cls(s5)}">${sgn(s5)}억</span>, 선물 <span class="${cls(f5)}">${sgn(f5)}계약</span> → ${c5.name}
+        · 미결제약정 전일 대비 ${oi1 == null ? "-" : sgn(oi1)}, 5일 ${oi5 == null ? "-" : sgn(oi5)}</div>
+      <div>프로그램 (${p ? md(p.date) : "-"}, 오늘 값만): ${p ? `차익 <span class="${cls(p.arb)}">${sgn(p.arb)}억</span> · 비차익 <span class="${cls(p.nonArb)}">${sgn(p.nonArb)}억</span> · 전체 ${sgn(p.total)}억` : "없음"}
+        ${exp ? `· 선물 만기 ${md(exp)} (${dLeft === 0 ? "오늘" : `D-${dLeft}`})${dLeft != null && dLeft <= 7 ? " — 만기 전후로 차익 물량이 풀릴 수 있음" : ""}` : ""}</div>
+      <details ${open ? "open" : ""} ontoggle="MktFlow.setOpen(this.open)"><summary>최근 7일 표</summary>${table}</details>
+      <div class="dim">모두 '후보' 해석입니다. 조합별로 실제로 맞는지는 아직 검증 전입니다.</div>
+    </div>`;
+  }
+
+  // 화면용: 캐시가 있으면 바로 그리고, 오래됐으면 새로 받아 rerender를 부른다
+  function box(rerender) {
+    if (!loading && Date.now() - at > STALE_MS) {
+      loading = true;
+      Api.getMarketFlow(10)
+        .then((d) => { cache = d; err = ""; })
+        .catch((e) => { err = e.message; })
+        .finally(() => { loading = false; at = Date.now(); rerender?.(); });
+    }
+    if (cache) return html(cache) + (err ? `<p class="dim">시장 수급 새로 받기 실패: ${err}</p>` : "");
+    if (err) return `<div class="btc">시장 수급을 못 받음: ${err} (2분 뒤 다시 시도)</div>`;
+    return `<div class="btc">시장 수급 불러오는 중…</div>`;
+  }
+
+  return { box, html, combo, nextExpiry, setOpen: (v) => { open = v; }, getCache: () => cache };
+})();

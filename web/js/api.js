@@ -75,7 +75,7 @@ const Api = (() => {
   let naverQueue = Promise.resolve();
   function naverNative(path, params) {
     const N = "https://m.stock.naver.com/api";
-    const [url, q] = {
+    const [url, q, headers] = {
       "kr/candles": () => [`https://api.stock.naver.com/chart/domestic/item/${params.code}/${params.unit ?? "day"}`,
         { startDateTime: params.start, endDateTime: params.end }],
       "kr/index": () => [`https://api.stock.naver.com/chart/domestic/index/${params.code}/day`,
@@ -87,13 +87,22 @@ const Api = (() => {
       "kr/trend": () => [`${N}/stock/${params.code}/trend`, { pageSize: String(params.size ?? 20) }],
       "kr/industries": () => [`${N}/stocks/industry`, { page: "1", pageSize: "100" }],
       "kr/industry": () => [`${N}/stocks/industry/${params.no}`, { page: String(params.page ?? 1), pageSize: "100" }],
+      "kr/idx": () => [`${N}/index/${params.code}/${params.kind}`, params.kind === "price"
+        ? { pageSize: String(params.size ?? 20), page: "1" } : params.bizdate ? { bizdate: params.bizdate } : {}],
+      "kr/daum": () => {
+        const D = "https://m.finance.daum.net/api", h = { Referer: "https://m.finance.daum.net/" };
+        const pg = { page: "1", perPage: String(params.size ?? 20), pagination: "true" };
+        if (params.kind === "masters") return [`${D}/futures/masters`, {}, h];
+        if (params.kind === "futdays") return [`${D}/future/${params.code}/days`, pg, h];
+        return [`${D}/market_index/days`, { market: "KOSPI", ...pg }, h];
+      },
     }[path]?.() ?? [];
     if (!url) throw new Error(`알 수 없는 요청: ${path}`);
     const job = naverQueue.then(async () => {
       const http = window.Capacitor.Plugins.CapacitorHttp;
       for (let attempt = 1; attempt <= 3; attempt++) {
         let r;
-        try { r = await http.request({ method: "GET", url, params: q, connectTimeout: 3000, readTimeout: 10000 }); }
+        try { r = await http.request({ method: "GET", url, params: q, headers: headers ?? {}, connectTimeout: 3000, readTimeout: 10000 }); }
         catch { await sleep(500); continue; }
         await sleep(50);
         if (r.status === 429) { await sleep(1000 * attempt); continue; }
@@ -519,6 +528,47 @@ const Api = (() => {
     return data;
   }
 
+  // 시장 수급 (코스피): 외국인·기관 현물(다음, 원 → 억원), 코스피200 선물 투자자별 순매수(다음, 계약)·미결제약정,
+  // 베이시스 = 선물 종가 − 코스피200 종가 (네이버, 끝난 날만), 오늘 프로그램 차익·비차익(네이버, 억원, 오늘 값만).
+  // 선물 투자자별 값은 월물 구분 없는 코스피200 선물 전체 합. 미결제약정은 가까운 두 월물 합. 최신 날짜가 먼저.
+  async function getMarketFlow(n = 10) {
+    const num = (v) => typeof v === "number" ? v : Number(String(v ?? "").replace(/[,+]/g, "")) || 0;
+    const masters = ((await get("kr/daum", { kind: "masters" })).data ?? []).slice(0, 2);
+    const futs = [];
+    for (const m of masters) {
+      const rows = (await get("kr/daum", { kind: "futdays", code: m.symbolCode, size: String(n + 1) })).data ?? [];
+      futs.push(new Map(rows.map((r) => [String(r.date).slice(0, 10), r])));
+    }
+    const kospi = ((await get("kr/daum", { kind: "kospidays", size: String(n + 1) })).data ?? []);
+    const priceMap = async (code) => new Map((await get("kr/idx", { code, kind: "price", size: String(n + 1) }))
+      .map((r) => [r.localTradedAt, num(r.closePrice)]));
+    const fp = await priceMap("FUT"), kp = await priceMap("KPI200");
+    const integ = await get("kr/idx", { code: "KOSPI", kind: "integration" });
+    const now = kstNow();
+    const today = now.toISOString().slice(0, 10), mins = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const rows = kospi.slice(0, n).map((k) => {
+      const d = String(k.date).slice(0, 10);
+      const f = futs.map((m) => m.get(d)).filter(Boolean);
+      const futClose = fp.get(d), k200 = kp.get(d);
+      const closed = d < today || mins >= 15 * 60 + 50; // 장중에는 선물(20분 지연)과 지수 시각이 달라 베이시스를 안 씀
+      return {
+        date: d, provisional: d === today && mins < 18 * 60, // 오늘 18시 전 투자자별 값은 잠정
+        kospi: k.tradePrice, kospiPct: k.tradePrice - k.changePrice ? k.changePrice / (k.tradePrice - k.changePrice) * 100 : 0,
+        spotForeign: num(k.foreignStraightPurchasePrice) / 1e8, spotInst: num(k.institutionStraightPurchasePrice) / 1e8,
+        spotPerson: num(k.individualStraightPurchasePrice) / 1e8,
+        futForeign: f[0]?.foreignSettlement ?? null, futInst: f[0]?.institutionSettlement ?? null, futPerson: f[0]?.privateSettlement ?? null,
+        oi: f.length ? f.reduce((a, r) => a + (r.unsettledVolume ?? 0), 0) : null,
+        futClose: futClose ?? null, k200: k200 ?? null,
+        basis: closed && futClose && k200 ? futClose - k200 : null,
+      };
+    });
+    const p = integ.programTrendInfo;
+    const program = p ? { date: `${p.bizdate.slice(0, 4)}-${p.bizdate.slice(4, 6)}-${p.bizdate.slice(6, 8)}`,
+      arb: num(p.indexDifferenceReal), nonArb: num(p.indexBiDifferenceReal), total: num(p.indexTotalReal) } : null;
+    return { rows, program, front: masters[0]?.name ?? "", months: masters.map((m) => m.name) };
+  }
+
+
   async function getKrIndex(code, count) {
     const now = kstNow();
     const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
@@ -577,5 +627,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();
