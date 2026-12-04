@@ -315,7 +315,7 @@ async function loadChart() {
     chart.timeScale().setVisibleLogicalRange({ from: bars.length - show, to: bars.length + 3 });
     setStatus(`캔들 ${bars.length}개 · 갱신 ${nowText()}${isStock(market)
       ? ` · 네이버 (수정주가)${unit === "1h" ? " · 60분봉은 최근 약 1주일만" : ""}` : Api.groupNote()}`);
-    if (isStock(market)) { loadStockBasic(market); renderKrFlowPanel(); loadKrFlowPanel(); }
+    if (isStock(market)) { loadStockBasic(market); renderKrFlowPanel(); loadKrFlowPanel(); loadFinPanel(); }
   } catch (e) {
     if (seq !== state.seq) return;
     // 연결이 잠깐 끊겨도 멈춰 있지 않도록 잠시 뒤 스스로 다시 받는다.
@@ -754,6 +754,40 @@ function renderKrFlowPanel() {
     </tbody></table><small class="dim">단위 천 주</small></details>
     <small class="note">기관 = 연기금 포함 합계 (네이버는 연기금 구분 없음). 금액은 수량 × 그날 종가로 낸 대략값.
       최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정'.</small>`;
+}
+
+// ---------- 주식: 연간 실적 (금융위원회 요약 재무정보, 글로만) ----------
+// 사업보고서 기준이라 1년에 한 번 바뀐다 (예: 2026년분은 2027년 4월경). 종목을 열 때 한 번 받는다.
+let fin = { code: null, data: null, error: null };
+async function loadFinPanel() {
+  if (!isStock()) return;
+  const code = state.market.slice(4);
+  if (fin.code === code && (fin.data || fin.error)) { renderFinPanel(); return; }
+  fin = { code, data: null, error: null };
+  renderFinPanel();
+  try { fin.data = await Api.getKrFinance(code); } catch (e) { fin.error = e.message; }
+  if (fin.code === code) renderFinPanel();
+}
+function renderFinPanel() {
+  const el = $("fin-text");
+  if (!isStock()) { el.innerHTML = ""; return; }
+  if (fin.code !== state.market.slice(4) || (!fin.data && !fin.error)) { el.innerHTML = `<small class="note">불러오는 중…</small>`; return; }
+  if (fin.error) { el.innerHTML = `<small class="note">조회 실패: ${fin.error}</small>`; return; }
+  const ys = fin.data.years.filter((y) => y.con || y.sep);
+  if (!ys.length) { el.innerHTML = `<small class="note">재무 자료 없음</small>`; return; }
+  const useCon = ys.some((y) => y.con?.sale != null); // 연결이 있으면 연결, 없으면 별도
+  const get = (y) => (useCon ? y.con : y.sep) ?? {};
+  const asc = ys.slice().reverse(); // 오래된 해 → 최근 해
+  const jo = (v) => (v == null ? "-" : Math.abs(v) >= 1e12 ? `${(v / 1e12).toFixed(1)}조` : `${Math.round(v / 1e8).toLocaleString("ko-KR")}억`);
+  const chg = (a, b) => (a == null || b == null || b <= 0 ? "" : ` <small class="${a >= b ? "up" : "down"}">${a >= b ? "+" : ""}${((a / b - 1) * 100).toFixed(0)}%</small>`);
+  const row = (name, k) => `<tr><td>${name}</td>${asc.map((y, i) => `<td>${jo(get(y)[k])}${i ? chg(get(y)[k], get(asc[i - 1])[k]) : ""}</td>`).join("")}</tr>`;
+  const last = get(ys[0]);
+  const margin = last.sale ? (last.op / last.sale) * 100 : null;
+  el.innerHTML = `<table><thead><tr><th>${useCon ? "연결" : "별도"}</th>${asc.map((y) => `<th>${y.year}</th>`).join("")}</tr></thead><tbody>
+      ${row("매출", "sale")}${row("영업이익", "op")}${row("순이익", "net")}</tbody></table>
+    <div class="krf-row"><b>${ys[0].year}</b><span>영업이익률 ${margin == null ? "-" : `${margin.toFixed(1)}%`}
+      · 부채비율 ${last.debtRatio == null ? "-" : `${last.debtRatio.toFixed(0)}%`}</span></div>
+    <small class="note">사업연도(연간) 기준 · 옆 %는 전년 대비. 1년에 한 번 나오는 느린 자료라 분기 실적은 아닙니다.</small>`;
 }
 
 // ---------- 주식 목록 (네이버) ----------

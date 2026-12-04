@@ -329,6 +329,67 @@ const Api = (() => {
     return out;
   }
 
+  // 금융위원회 API (같은 공공데이터포털 키). op: "krx" 상장종목정보 / "summ" 요약 재무정보
+  const FSC_URL = {
+    krx: "https://apis.data.go.kr/1160100/service/GetKrxListedInfoService/getItemInfo",
+    summ: "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2",
+  };
+  async function fscGet(op, params) {
+    let j;
+    if (isNative) {
+      const raw = (JSON.parse(localStorage.getItem("dataGoKrKey") ?? "null") ?? "").trim();
+      if (!raw) throw new Error("공공데이터포털 키 없음 (이 기기에 입력 필요)");
+      let key = raw;
+      try { key = decodeURIComponent(raw); } catch { /* 이미 풀린 키 */ }
+      const r = await window.Capacitor.Plugins.CapacitorHttp.request({ method: "GET", url: FSC_URL[op],
+        params: { ...params, serviceKey: key, resultType: "json", numOfRows: "20" }, connectTimeout: 5000, readTimeout: 30000 });
+      j = typeof r.data === "string" ? JSON.parse(r.data) : r.data;
+    } else {
+      j = await get("kr/fsc", { op, ...params });
+    }
+    const err = j?.OpenAPI_ServiceResponse?.cmmMsgHeader?.returnAuthMsg;
+    if (err) throw new Error(err);
+    const items = j?.response?.body?.items?.item ?? [];
+    return Array.isArray(items) ? items : [items];
+  }
+  // 연간 실적 (사업보고서 기준, 최근 3개 사업연도). 종목코드 → 법인등록번호는 기기에 저장, 결과는 7일 저장
+  async function getKrFinance(code) {
+    const cache = JSON.parse(localStorage.getItem("krFin") ?? "{}");
+    if (cache[code] && Date.now() - cache[code].at < 7 * 86400 * 1000) return cache[code].data;
+    const crnoMap = JSON.parse(localStorage.getItem("krCrno") ?? "{}");
+    let crno = crnoMap[code];
+    if (!crno) {
+      let list;
+      try { list = await fscGet("krx", { likeSrtnCd: code }); }
+      catch (e) {
+        if (/NOT_REGISTERED|등록되지 않은/.test(e.message)) throw new Error("data.go.kr에서 '금융위원회_KRX상장종목정보' 활용신청이 필요합니다 (키는 그대로)");
+        throw e;
+      }
+      const it = list.find((x) => String(x.srtnCd).replace(/^A/, "") === code);
+      crno = it?.crno;
+      if (!crno) throw new Error("법인등록번호를 못 찾음");
+      crnoMap[code] = crno;
+      localStorage.setItem("krCrno", JSON.stringify(crnoMap));
+    }
+    const num = (v) => (v == null || v === "" ? null : Number(v));
+    const y0 = kstNow().getUTCFullYear();
+    const years = [];
+    for (let y = y0; y >= y0 - 4 && years.length < 3; y--) {
+      const items = await fscGet("summ", { crno, bizYear: String(y) });
+      if (!items.length) continue;
+      const pick = (dcd) => {
+        const x = items.find((i) => i.fnclDcd === dcd);
+        return x && { sale: num(x.enpSaleAmt), op: num(x.enpBzopPft), net: num(x.enpCrtmNpf), assets: num(x.enpTastAmt),
+          debt: num(x.enpTdbtAmt), equity: num(x.enpTcptAmt), debtRatio: num(x.fnclDebtRto), basDt: x.basDt };
+      };
+      years.push({ year: y, con: pick("110"), sep: pick("120") });
+    }
+    const data = { crno, years };
+    cache[code] = { at: Date.now(), data };
+    localStorage.setItem("krFin", JSON.stringify(cache));
+    return data;
+  }
+
   async function getKrIndex(code, count) {
     const now = kstNow();
     const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
@@ -387,5 +448,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance };
 })();

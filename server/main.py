@@ -219,6 +219,38 @@ async def kr_export(hs: str = Query(..., pattern=r"^[0-9]{2,10}$"),
     raise HTTPException(503, "관세청 연결 실패 (재시도 후에도 실패)")
 
 
+# 금융위원회 (공공데이터포털, 같은 키): 상장종목정보(종목코드 -> 법인등록번호), 기업 요약 재무정보
+FSC = {
+    "krx": "https://apis.data.go.kr/1160100/service/GetKrxListedInfoService/getItemInfo",
+    "summ": "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2",
+}
+
+
+@app.get("/api/kr/fsc")
+async def kr_fsc(op: str = Query(..., pattern=r"^(krx|summ)$"),
+                 likeSrtnCd: str | None = Query(None, pattern=r"^[0-9A-Z]{6}$"),
+                 crno: str | None = Query(None, pattern=r"^[0-9]{13}$"),
+                 bizYear: str | None = Query(None, pattern=r"^[0-9]{4}$")):
+    """금융위원회 API 중계 (JSON 그대로)."""
+    key = data_go_kr_key()
+    if not key:
+        raise HTTPException(400, "공공데이터포털 키 없음 (server/keys.local.json 의 dataGoKr)")
+    params = {"serviceKey": key, "resultType": "json", "numOfRows": 20}
+    for k, v in (("likeSrtnCd", likeSrtnCd), ("crno", crno), ("bizYear", bizYear)):
+        if v:
+            params[k] = v
+    for attempt in range(1, 4):
+        try:
+            r = await naver.get(FSC[op], params=params, timeout=30)
+        except httpx.TransportError:
+            await asyncio.sleep(1.0 * attempt)
+            continue
+        if r.status_code != 200:
+            raise HTTPException(502, f"금융위원회 조회 실패 ({r.status_code}): {r.text.replace(key, '<KEY>')[:300]}")
+        return r.json()
+    raise HTTPException(503, "금융위원회 연결 실패 (재시도 후에도 실패)")
+
+
 @app.get("/api/kr/search")
 async def kr_search(q: str = Query(..., min_length=1, max_length=30)):
     """종목 이름·코드 검색 (네이버 자동완성)."""
