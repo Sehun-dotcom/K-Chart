@@ -3,36 +3,37 @@
 // 모두 '후보'를 고르기 위한 참고이며 매수 신호가 아니다.
 const Themes = (() => {
   // 테마 표 (직접 고쳐 가며 쓴다). us = 해외 기준 미국 ETF (없으면 null → 국내 흐름만)
+  // hs = 관세청 수출 품목(HS 코드, 여러 개면 합산). null = 서비스업이라 상품 수출 통계 없음
   const THEMES = [
-    { name: "반도체", us: "SOXX", usName: "iShares 반도체",
+    { name: "반도체", hs: ["8542"], us: "SOXX", usName: "iShares 반도체",
       stocks: [["005930", "삼성전자"], ["000660", "SK하이닉스"], ["042700", "한미반도체"], ["058470", "리노공업"], ["007660", "이수페타시스"]] },
-    { name: "2차전지", us: "LIT", usName: "Global X 리튬·배터리",
+    { name: "2차전지", hs: ["8507"], us: "LIT", usName: "Global X 리튬·배터리",
       stocks: [["373220", "LG에너지솔루션"], ["006400", "삼성SDI"], ["247540", "에코프로비엠"], ["003670", "포스코퓨처엠"], ["066970", "엘앤에프"]] },
-    { name: "전력기기", us: "GRID", usName: "First Trust 스마트그리드",
+    { name: "전력기기", hs: ["8504", "8535", "8537"], us: "GRID", usName: "First Trust 스마트그리드",
       stocks: [["298040", "효성중공업"], ["267260", "HD현대일렉트릭"], ["010120", "LS ELECTRIC"], ["062040", "산일전기"], ["006260", "LS"]] },
-    { name: "원전", us: "NLR", usName: "VanEck 우라늄·원전",
+    { name: "원전", hs: ["8401"], us: "NLR", usName: "VanEck 우라늄·원전",
       stocks: [["034020", "두산에너빌리티"], ["052690", "한전기술"], ["051600", "한전KPS"], ["083650", "비에이치아이"], ["032820", "우리기술"]] },
-    { name: "방산", us: "ITA", usName: "iShares 항공우주·방산",
+    { name: "방산", hs: ["9301", "8710", "9306"], us: "ITA", usName: "iShares 항공우주·방산",
       stocks: [["012450", "한화에어로스페이스"], ["064350", "현대로템"], ["079550", "LIG넥스원"], ["047810", "한국항공우주"], ["103140", "풍산"]] },
-    { name: "바이오", us: "XBI", usName: "SPDR 바이오텍",
+    { name: "바이오", hs: ["3002"], us: "XBI", usName: "SPDR 바이오텍",
       stocks: [["207940", "삼성바이오로직스"], ["068270", "셀트리온"], ["196170", "알테오젠"], ["000100", "유한양행"], ["141080", "리가켐바이오"]] },
-    { name: "자동차", us: "CARZ", usName: "First Trust 미래차",
+    { name: "자동차", hs: ["8703", "8708"], us: "CARZ", usName: "First Trust 미래차",
       stocks: [["005380", "현대차"], ["000270", "기아"], ["012330", "현대모비스"], ["204320", "HL만도"], ["011210", "현대위아"]] },
-    { name: "소프트웨어·인터넷", us: "IGV", usName: "iShares 소프트웨어",
+    { name: "소프트웨어·인터넷", hs: null, us: "IGV", usName: "iShares 소프트웨어",
       stocks: [["035420", "NAVER"], ["035720", "카카오"], ["018260", "삼성에스디에스"]] },
-    { name: "로봇", us: "BOTZ", usName: "Global X 로봇·AI",
+    { name: "로봇", hs: ["847950"], us: "BOTZ", usName: "Global X 로봇·AI",
       stocks: [["277810", "레인보우로보틱스"], ["454910", "두산로보틱스"], ["108490", "로보티즈"], ["058610", "에스피지"], ["388720", "유일로보틱스"]] },
-    { name: "게임", us: "ESPO", usName: "VanEck 게임·e스포츠",
+    { name: "게임", hs: null, us: "ESPO", usName: "VanEck 게임·e스포츠",
       stocks: [["259960", "크래프톤"], ["251270", "넷마블"], ["036570", "엔씨소프트"], ["263750", "펄어비스"]] },
-    { name: "은행·금융", us: "KBE", usName: "SPDR 은행",
+    { name: "은행·금융", hs: null, us: "KBE", usName: "SPDR 은행",
       stocks: [["105560", "KB금융"], ["055550", "신한지주"], ["086790", "하나금융지주"], ["316140", "우리금융지주"]] },
-    { name: "조선", us: null,
+    { name: "조선", hs: ["8901"], us: null,
       stocks: [["009540", "HD한국조선해양"], ["010140", "삼성중공업"], ["042660", "한화오션"], ["329180", "HD현대중공업"], ["082740", "한화엔진"]] },
-    { name: "화장품", us: null,
+    { name: "화장품", hs: ["3304"], us: null,
       stocks: [["090430", "아모레퍼시픽"], ["192820", "코스맥스"], ["161890", "한국콜마"], ["278470", "에이피알"], ["257720", "실리콘투"]] },
-    { name: "음식료 (K푸드)", us: null,
+    { name: "음식료 (K푸드)", hs: ["190230"], us: null,
       stocks: [["003230", "삼양식품"], ["004370", "농심"], ["097950", "CJ제일제당"], ["271560", "오리온"], ["005180", "빙그레"]] },
-    { name: "엔터", us: null,
+    { name: "엔터", hs: null, us: null,
       stocks: [["352820", "하이브"], ["035900", "JYP Ent."], ["041510", "에스엠"], ["122870", "와이지엔터테인먼트"]] },
   ];
   // 코스닥 종목 (나머지는 코스피). 차트로 갈 때 시장 표시용
@@ -54,11 +55,55 @@ const Themes = (() => {
     return up === v.length ? "강함" : up === 0 ? "약함" : "엇갈림";
   }
 
+  // ---------- 수출 (관세청 품목별, 월별) ----------
+  // 월 단위 자료(매월 15일경 전월까지)라 기기에 저장해 두고 2일이 지나면 새로 받는다.
+  const EXPORT_TTL = 2 * 86400 * 1000;
+  const ymAdd = (ym, k) => { // "2026.10" + k개월
+    let y = +ym.slice(0, 4), m = +ym.slice(5, 7) + k;
+    while (m < 1) { m += 12; y--; }
+    while (m > 12) { m -= 12; y++; }
+    return `${y}.${String(m).padStart(2, "0")}`;
+  };
+  async function exportRows(hs) {
+    const cache = store.get("krExport", {});
+    if (cache[hs] && Date.now() - cache[hs].at < EXPORT_TTL) return cache[hs].rows;
+    const now = Api.kstNow();
+    const end = `${now.getUTCFullYear()}.${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+    const ym6 = (ym) => ym.replace(".", "");
+    // 조회 기간이 1년 이내라 두 번: 최근 12개월 + 그 전 12개월 (전년 대비, 가속 여부에 필요)
+    const a = await Api.getKrExport(hs, ym6(ymAdd(end, -11)), ym6(end));
+    const b = await Api.getKrExport(hs, ym6(ymAdd(end, -23)), ym6(ymAdd(end, -12)));
+    const rows = [...b, ...a];
+    cache[hs] = { at: Date.now(), rows };
+    store.set("krExport", cache);
+    return rows;
+  }
+  // 테마의 품목들을 달별로 더한 뒤: 최근 3개월 합 전년 대비, 그 전 3개월 전년 대비(가속/둔화), 최근 6개월
+  // latest = 전체 품목 중 가장 최근 달 (수출이 없는 달은 응답에 줄이 없으므로 0으로 센다)
+  function exportStat(rowsList, latest) {
+    const m = new Map();
+    for (const rows of rowsList) for (const r of rows) m.set(r.ym, (m.get(r.ym) ?? 0) + r.exp);
+    if (!latest || !m.size) return null;
+    const first = [...m.keys()].sort()[0]; // 받은 기간보다 앞은 '모름'
+    const val = (ym) => (ym < first ? null : m.get(ym) ?? 0);
+    const sum3 = (ym) => { let t = 0; for (let k = 0; k < 3; k++) { const v = val(ymAdd(ym, -k)); if (v == null) return null; t += v; } return t; };
+    const yoy = (cur, prev) => (cur && prev ? cur / prev - 1 : null);
+    const yoy3 = yoy(sum3(latest), sum3(ymAdd(latest, -12)));
+    const prior3 = yoy(sum3(ymAdd(latest, -3)), sum3(ymAdd(latest, -15)));
+    const months = [];
+    for (let k = 5; k >= 0; k--) {
+      const ym = ymAdd(latest, -k);
+      months.push({ ym, exp: val(ym), yoy: yoy(val(ym), val(ymAdd(ym, -12))) });
+    }
+    return { latest, yoy3, prior3, accel: yoy3 != null && prior3 != null ? yoy3 > prior3 : null, sum3: sum3(latest), months };
+  }
+
   async function run(cfg, onProgress, isCancelled) {
     const startedAt = new Date();
     const usSyms = [BENCH, ...new Set(THEMES.map((t) => t.us).filter(Boolean))];
     const krCodes = [...new Set(THEMES.flatMap((t) => t.stocks.map((s) => s[0])))];
-    const total = usSyms.length + krCodes.length + 1;
+    const hsCodes = [...new Set(THEMES.flatMap((t) => t.hs ?? []))];
+    const total = usSyms.length + krCodes.length + 1 + hsCodes.length;
     let step = 0;
     const excluded = {};
     const us = {};
@@ -76,10 +121,19 @@ const Themes = (() => {
       try { kr[code] = Api.krClosedOnly(await Api.getCandles(`KRX-${code}`, "1d", 80), "1d"); }
       catch { excluded["종목 조회 실패"] = (excluded["종목 조회 실패"] ?? 0) + 1; }
     }
+    const exp = {};
+    let exportError = null;
+    for (const hs of hsCodes) {
+      if (isCancelled()) return null;
+      onProgress(step++, total, { name: `수출 HS ${hs}` });
+      try { exp[hs] = await exportRows(hs); }
+      catch (e) { exportError = e.message; if (/키 없음/.test(e.message)) break; }
+    }
     onProgress(total, total, null);
 
     const spy = us[BENCH] ? rets(us[BENCH]) : [null, null, null];
     const kospiR = rets(kospi);
+    const expLatest = Object.values(exp).flat().map((r) => r.ym).sort().at(-1) ?? null;
     const results = THEMES.map((t) => {
       const u = t.us && us[t.us] ? rets(us[t.us]) : null;
       const usEx = u ? minus(u, spy) : null;
@@ -89,7 +143,8 @@ const Themes = (() => {
       });
       const krR = WINDOWS.map((_, i) => mean(stocks.map((s) => s.r[i])));
       const krEx = minus(krR, kospiR);
-      return { name: t.name, us: t.us, usName: t.usName, usR: u, usEx, usState: usEx ? strength(usEx) : null,
+      const ex = t.hs && t.hs.every((h) => exp[h]) ? exportStat(t.hs.map((h) => exp[h]), expLatest) : null;
+      return { name: t.name, hs: t.hs, ex, us: t.us, usName: t.usName, usR: u, usEx, usState: usEx ? strength(usEx) : null,
         krR, krEx, krState: strength(krEx), stocks };
     });
     // 해외 4주 초과 수익 큰 순 → 해외 기준이 없는 테마는 아래에 국내 4주 초과 수익 순
@@ -98,7 +153,8 @@ const Themes = (() => {
     return {
       mode: "theme", results, excluded, checked: usSyms.length + krCodes.length, startedAt, finishedAt: new Date(),
       usDate: us[BENCH]?.at(-1)?.date ?? "-", krDate: kospi.at(-1) ? new Date(kospi.at(-1).time * 1000).toISOString().slice(0, 10) : "-",
-      spy, kospiR,
+      spy, kospiR, exportError,
+      exportLatest: expLatest,
     };
   }
 
@@ -107,13 +163,41 @@ const Themes = (() => {
   const stateCell = (s) => (s == null ? `<span class="dim">-</span>`
     : `<b class="${s === "강함" ? "up" : s === "약함" ? "down" : "dim"}">${s}</b>`);
 
+  const usdText = (v) => { // 달러 → '억 달러' 글
+    if (v == null) return "-";
+    const e = v / 1e8;
+    return e >= 100 ? `${Math.round(e).toLocaleString("ko-KR")}억 달러` : `${e.toFixed(e >= 10 ? 0 : 1)}억 달러`;
+  };
+  const ymText = (ym) => `${+ym.slice(5, 7)}월`;
+  // 수출 증가율: 기준이 아주 작으면(원전처럼 건별로 튀는 품목) 수천 %가 나오므로 5배 이상이면 '몇 배'로
+  const pctX = (v) => (v != null && v >= 4 ? `<span class="up">${Math.round(1 + v).toLocaleString("ko-KR")}배</span>` : pct(v));
+  function exportCell(t) {
+    if (!t.hs) return `<span class="dim">해당 없음</span>`;
+    if (!t.ex) return `<span class="dim">-</span>`;
+    const acc = t.ex.accel == null ? "" : t.ex.accel ? "가속" : "둔화";
+    return `${pctX(t.ex.yoy3)}<small>${ymText(t.ex.latest)}까지${acc ? ` · ${acc}` : ""}</small>`;
+  }
+  function exportDetail(t) {
+    if (!t.hs) return `<p class="dim">수출: 서비스업이라 상품 수출 통계 없음</p>`;
+    if (!t.ex) return `<p class="dim">수출: 자료 없음 (HS ${t.hs.join(", ")})</p>`;
+    return `<p class="dim">수출 (관세청, HS ${t.hs.join(" + ")}) · 최근 3개월 ${usdText(t.ex.sum3)}, 전년 대비 ${pctX(t.ex.yoy3)}
+      (그 전 3개월은 ${pctX(t.ex.prior3)})<br>달별: ${t.ex.months.map((x) => `${ymText(x.ym)} ${usdText(x.exp)} ${pctX(x.yoy)}`).join(" · ")}</p>`;
+  }
+
   function render(r, openName) {
     const e = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-    let html = `<p class="dim">미국 기준일 ${r.usDate} (S&P500 ${WIN_NAMES.map((w, i) => `${w} ${pct(r.spy[i]).replace(/<[^>]+>/g, "")}`).join(" · ")})
-      · 국내 기준일 ${r.krDate} (코스피 ${WIN_NAMES.map((w, i) => `${w} ${pct(r.kospiR[i]).replace(/<[^>]+>/g, "")}`).join(" · ")})</p>
+    const expNote = r.exportError ? ` · <span class="down">수출 못 받음: ${e(r.exportError)}</span>`
+      : r.exportLatest ? ` · 수출 기준 ${r.exportLatest.replace(".", "년 ")}월까지` : "";
+    // 폰: 공공데이터포털 키를 이 기기에 한 번 입력 (PC는 server/keys.local.json)
+    const keyBox = Api.isNative && r.exportError && /키 없음/.test(r.exportError)
+      ? `<p>공공데이터포털 일반 인증키: <input id="dgk-input" type="password" autocomplete="off" style="width:220px">
+          <button id="dgk-save">이 기기에 저장</button> <small class="dim">저장 뒤 '검색 시작'을 다시 누르세요</small></p>` : "";
+    let html = keyBox + `<p class="dim">미국 기준일 ${r.usDate} (S&P500 ${WIN_NAMES.map((w, i) => `${w} ${pct(r.spy[i]).replace(/<[^>]+>/g, "")}`).join(" · ")})
+      · 국내 기준일 ${r.krDate} (코스피 ${WIN_NAMES.map((w, i) => `${w} ${pct(r.kospiR[i]).replace(/<[^>]+>/g, "")}`).join(" · ")})${expNote}</p>
       <table class="reco-table theme-table"><thead>
       <tr><th rowspan="2">테마</th><th rowspan="2">해외 기준 (미국 ETF)</th><th colspan="3">해외: S&P500 대비</th><th rowspan="2">해외</th>
-        <th colspan="3">국내 대표 종목 평균: 코스피 대비</th><th rowspan="2">국내</th></tr>
+        <th colspan="3">국내 대표 종목 평균: 코스피 대비</th><th rowspan="2">국내</th>
+        <th rowspan="2">수출<small>최근 3개월<br>전년 대비</small></th></tr>
       <tr>${WIN_NAMES.map((w) => `<th>${w}</th>`).join("")}${WIN_NAMES.map((w) => `<th>${w}</th>`).join("")}</tr>
       </thead><tbody>`;
     for (const t of r.results) {
@@ -124,9 +208,11 @@ const Themes = (() => {
         ${(t.usEx ?? [null, null, null]).map((v) => `<td class="num">${pct(v)}</td>`).join("")}
         <td>${stateCell(t.usState)}</td>
         ${t.krEx.map((v) => `<td class="num">${pct(v)}</td>`).join("")}
-        <td>${stateCell(t.krState)}</td></tr>`;
+        <td>${stateCell(t.krState)}</td>
+        <td class="num">${exportCell(t)}</td></tr>`;
       if (open) {
-        html += `<tr class="nohover theme-detail"><td colspan="10">
+        html += `<tr class="nohover theme-detail"><td colspan="11">
+          ${exportDetail(t)}
           ${t.us ? `<p class="dim">${t.us} 자체 수익률: ${WIN_NAMES.map((w, i) => `${w} ${pct(t.usR[i])}`).join(" · ")}</p>` : ""}
           <table class="reco-table"><thead><tr><th>종목</th><th>종가</th>
             ${WIN_NAMES.map((w) => `<th>${w}</th>`).join("")}${WIN_NAMES.map((w) => `<th>${w} 코스피 대비</th>`).join("")}</tr></thead><tbody>
@@ -140,9 +226,19 @@ const Themes = (() => {
       <p class="dim">해외 = 미국 테마 ETF 수익률 − S&P500 수익률 (마감된 날 종가, 1주·4주·12주 = 5·20·60거래일).
       국내 = 대표 종목 단순 평균 수익률 − 코스피 수익률 (마감된 일봉). 세 기간 모두 + 이면 '강함', 모두 − 이면 '약함', 섞이면 '엇갈림'.
       해외는 강한데 국내가 아직 약하면 '따라갈지' 볼 후보, 둘 다 강하면 이미 반영 중일 수 있습니다. 매수 신호가 아닙니다.
-      데이터: 야후(미국 ETF, 비공식) · 네이버(국내). 테마 표는 고쳐 쓸 수 있습니다.</p>`;
+      수출 = 관련 품목(HS) 최근 3개월 수출 합 ÷ 전년 같은 3개월 − 1 (관세청 월별, 매월 15일경 전월까지 나옴). '가속' = 그 전 3개월보다 증가율이 높음.
+      선박·방산처럼 계약·인도 시점에 몰리는 품목은 크게 튑니다.
+      데이터: 야후(미국 ETF, 비공식) · 네이버(국내) · 관세청(수출, 공공데이터포털 키). 테마 표는 고쳐 쓸 수 있습니다.</p>`;
     return html;
   }
+
+  document.addEventListener("click", (ev) => {
+    if (ev.target.id !== "dgk-save") return;
+    const v = document.getElementById("dgk-input")?.value.trim();
+    if (!v) return;
+    localStorage.setItem("dataGoKrKey", JSON.stringify(v));
+    ev.target.textContent = "저장됨";
+  });
 
   return { THEMES, run, render };
 })();

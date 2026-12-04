@@ -180,6 +180,42 @@ async def us_chart(symbol: str = Query(..., pattern=r"^[A-Z^.]{1,10}$"),
     return await naver_get(symbol, {"interval": "1d", "range": range_}, base=YAHOO_CHART)
 
 
+DATA_GO_KR = "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList"
+KEYS_FILE = Path(__file__).resolve().parent / "keys.local.json"
+
+
+def data_go_kr_key() -> str:
+    """공공데이터포털 인증키 (server/keys.local.json, 저장소 제외). Encoding 키여도 풀어서 쓴다."""
+    import json
+    from urllib.parse import unquote
+    try:
+        key = json.loads(KEYS_FILE.read_text(encoding="utf-8")).get("dataGoKr", "").strip()
+    except (OSError, ValueError):
+        key = ""
+    return unquote(key)
+
+
+@app.get("/api/kr/export")
+async def kr_export(hs: str = Query(..., pattern=r"^[0-9]{2,10}$"),
+                    start: str = Query(..., pattern=r"^[0-9]{6}$"), end: str = Query(..., pattern=r"^[0-9]{6}$")):
+    """관세청 품목별 수출입실적 (월별, XML 그대로 돌려줌. 조회 기간 1년 이내)."""
+    key = data_go_kr_key()
+    if not key:
+        raise HTTPException(400, "공공데이터포털 키 없음 (server/keys.local.json 의 dataGoKr)")
+    for attempt in range(1, 4):
+        try:
+            r = await naver.get(DATA_GO_KR, params={"serviceKey": key, "strtYymm": start, "endYymm": end,
+                                                   "hsSgn": hs, "numOfRows": 2000}, timeout=30)
+        except httpx.TransportError:
+            await asyncio.sleep(1.0 * attempt)
+            continue
+        if r.status_code != 200 or "<resultCode>00</resultCode>" not in r.text:
+            msg = r.text.replace(key, "<KEY>")[:300]
+            raise HTTPException(502, f"관세청 조회 실패 ({r.status_code}): {msg}")
+        return {"xml": r.text}
+    raise HTTPException(503, "관세청 연결 실패 (재시도 후에도 실패)")
+
+
 @app.get("/api/kr/search")
 async def kr_search(q: str = Query(..., min_length=1, max_length=30)):
     """종목 이름·코드 검색 (네이버 자동완성)."""

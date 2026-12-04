@@ -283,6 +283,35 @@ const Api = (() => {
     return out;
   }
 
+  // 관세청 품목별 수출 (월별). hs = HS 코드, start/end = "YYYYMM" (1년 이내).
+  // 반환: [{ ym: "2026.10", exp: 달러 }] (10단위 세부 품목을 달별로 더함). 키: PC는 서버 파일, 폰은 기기 저장값
+  async function getKrExport(hs, start, end) {
+    let xml;
+    if (isNative) {
+      const raw = (JSON.parse(localStorage.getItem("dataGoKrKey") ?? "null") ?? "").trim();
+      if (!raw) throw new Error("공공데이터포털 키 없음 (이 기기에 입력 필요)");
+      let key = raw;
+      try { key = decodeURIComponent(raw); } catch { /* 이미 풀린 키 */ }
+      const r = await window.Capacitor.Plugins.CapacitorHttp.request({ method: "GET",
+        url: "https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList",
+        params: { serviceKey: key, strtYymm: start, endYymm: end, hsSgn: hs, numOfRows: "2000" },
+        responseType: "text", connectTimeout: 5000, readTimeout: 30000 });
+      xml = typeof r.data === "string" ? r.data : String(r.data);
+    } else {
+      xml = (await get("kr/export", { hs, start, end })).xml;
+    }
+    const doc = new DOMParser().parseFromString(xml, "text/xml");
+    const code = doc.querySelector("resultCode")?.textContent;
+    if (code !== "00") throw new Error(`관세청 조회 실패: ${doc.querySelector("resultMsg, errMsg, returnAuthMsg")?.textContent ?? "응답 이상"}`);
+    const sum = new Map();
+    for (const it of doc.querySelectorAll("item")) {
+      const ym = it.querySelector("year")?.textContent ?? "";
+      if (!/^\d{4}\.\d{2}$/.test(ym)) continue; // '총계' 줄 제외
+      sum.set(ym, (sum.get(ym) ?? 0) + Number(it.querySelector("expDlr")?.textContent ?? 0));
+    }
+    return [...sum].map(([ym, exp]) => ({ ym, exp })).sort((a, b) => a.ym.localeCompare(b.ym));
+  }
+
   async function getKrIndex(code, count) {
     const now = kstNow();
     const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
@@ -341,5 +370,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport };
 })();
