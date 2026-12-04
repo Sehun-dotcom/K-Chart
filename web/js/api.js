@@ -78,6 +78,8 @@ const Api = (() => {
     const [url, q] = {
       "kr/candles": () => [`https://api.stock.naver.com/chart/domestic/item/${params.code}/${params.unit ?? "day"}`,
         { startDateTime: params.start, endDateTime: params.end }],
+      "kr/index": () => [`https://api.stock.naver.com/chart/domestic/index/${params.code}/day`,
+        { startDateTime: params.start, endDateTime: params.end }],
       "kr/search": () => ["https://ac.stock.naver.com/ac", { q: params.q, target: "stock" }],
       "kr/basic": () => [`${N}/stock/${params.code}/basic`, {}],
       "kr/stocks": () => [`${N}/stocks/marketValue/${params.market}`, { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }],
@@ -257,6 +259,41 @@ const Api = (() => {
     }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time).slice(-count);
   }
 
+  // 코스피·코스닥 지수 일봉 count개 (종목 일봉과 같은 모양, 오래된 것 -> 최신)
+  async function getKrIndex(code, count) {
+    const now = kstNow();
+    const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
+    const rows = await get("kr/index", { code, start: `${ymd(from)}0000`, end: `${ymd(now)}2359` });
+    return rows.map((r) => {
+      const d = r.localDate;
+      return { time: Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), 9) / 1000,
+        open: r.openPrice, high: r.highPrice, low: r.lowPrice, close: r.closePrice, volume: r.accumulatedTradingVolume, value: 0 };
+    }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time).slice(-count);
+  }
+
+  // 주식 봉에서 '마감된 봉만' (오늘 봉은 정규장 마감(15:30) 뒤 약 10분이 지나야 마감으로 본다)
+  function krClosedOnly(bars, unit = "1d") {
+    if (!bars.length) return bars;
+    const now = kstNow(), m = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9) / 1000;
+    if (unit === "1d" && bars.at(-1).time === today && m < 15 * 60 + 40) return bars.slice(0, -1);
+    return bars;
+  }
+
+  // 일봉을 주봉으로 묶기 (주 = 월요일 09:00 시각). 이번 주가 아직 안 끝났으면 마지막 주는 진행 중
+  function krWeekly(daily) {
+    const out = [];
+    for (const b of daily) {
+      const wk = b.time - ((new Date(b.time * 1000).getUTCDay() + 6) % 7) * 86400;
+      const w = out.at(-1);
+      if (w && w.time === wk) {
+        w.high = Math.max(w.high, b.high); w.low = Math.min(w.low, b.low); w.close = b.close;
+        w.volume += b.volume; w.value += b.value;
+      } else out.push({ ...b, time: wk });
+    }
+    return out;
+  }
+
   // 종목 검색 (이름·코드, 코스피·코스닥만): [{ market, korean_name, kr }]
   async function searchKr(q) {
     const j = await get("kr/search", { q });
@@ -281,5 +318,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow };
 })();

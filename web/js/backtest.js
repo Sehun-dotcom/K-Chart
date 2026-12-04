@@ -12,9 +12,19 @@ const Backtest = (() => {
     btCoins: 30,     // 24시간 거래대금 상위 몇 개 코인
     btBars: 1000,    // 시간대마다 받을 봉 수 (200개씩 나눠 받음)
     btFeePct: 0.1,   // 왕복 수수료 % (업비트 0.05% × 2)
+    btStocks: 50,    // 주식: 코스피·코스닥 각각 시가총액 상위 몇 종목
+    btFeeStockPct: 0.25, // 주식: 왕복 비용 % (수수료 + 매도 거래세, 대략)
   };
-  const UNIT_SEC = { "15m": 900, "1h": 3600, "4h": 14400 };
-  const HOLD = { "15m": [16, 96], "1h": [4, 24], "4h": [1, 6] }; // [4시간, 24시간]에 해당하는 봉 수
+  const UNIT_SEC = { "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
+  // [짧은 보유, 긴 보유]에 해당하는 봉 수. 코인 4시간·24시간, 주식(일봉) 1일·5일
+  const HOLD = { "15m": [16, 96], "1h": [4, 24], "4h": [1, 6], "1d": [1, 5] };
+  // 코인 / 주식 차이: 비교 대상, 시장 추세, 상위 시간대, 보유 기간 이름
+  const PROFILES = {
+    coin: { holdNames: ["4시간", "24시간"], benchName: "BTC", benchLen: 14400, htfUnit: "4h", htfLen: 14400,
+      benchShort: "BTC 4시간 상승", what: "코인" },
+    stock: { holdNames: ["1일", "5일"], benchName: "지수", benchLen: 86400, htfUnit: "1w", htfLen: 7 * 86400,
+      benchShort: "지수 상승", what: "종목" },
+  };
   const MIN_N = 20; // 이보다 적으면 '표본 적음'
 
   const KINDS = [
@@ -26,8 +36,12 @@ const Backtest = (() => {
 
   // 매수 후보에 하나씩 붙여 보는 조건 (모두 이 앱에 이미 있는 기준)
   const FILTERS = [
-    { id: "btc", name: "BTC 4시간 상승 중일 때만", desc: "BTC 4시간봉 종가 > MA50, MA50 상승 (추천 탭 BTC 추세와 같은 기준)" },
-    { id: "htf", name: "4시간봉도 상승 정렬일 때만", desc: "같은 코인 4시간봉 종가 > MA50, MA50 상승, 종가 > VWMA100", units: ["15m", "1h"] },
+    { id: "btc", name: { coin: "BTC 4시간 상승 중일 때만", stock: "시장 지수 상승 중일 때만" },
+      desc: { coin: "BTC 4시간봉 종가 > MA50, MA50 상승 (추천 탭 BTC 추세와 같은 기준)",
+        stock: "그 종목 시장(코스피·코스닥) 지수 일봉 종가 > MA50, MA50 상승" } },
+    { id: "htf", name: { coin: "4시간봉도 상승 정렬일 때만", stock: "주봉도 상승 정렬일 때만" },
+      desc: { coin: "같은 코인 4시간봉 종가 > MA50, MA50 상승, 종가 > VWMA100",
+        stock: "같은 종목 주봉(마감된 주) 종가 > MA50, MA50 상승, 종가 > VWMA100" } },
     { id: "vol", name: "거래량 늘었을 때만", desc: (c) => `신호 봉 거래량 ≥ 직전 20봉 평균 × ${c.volBoost}` },
     { id: "brk", name: "고점 돌파일 때만", desc: (c) => `신호 봉 종가 > 직전 ${c.breakoutBars}봉 최고가` },
     { id: "zone", name: "위 매물대 여유 있을 때만", desc: (c) => `바로 위 강한 매물대까지 ${c.zoneRoomPct}% 이상 (없으면 통과)` },
@@ -36,6 +50,36 @@ const Backtest = (() => {
   let data = null;     // 마지막으로 받은 봉 { key, units, coins, btc, btc4h, at }
   let result = null;   // 마지막 계산 결과
   let units = store.get("btUnits", ["1h", "4h"]);
+  let asset = store.get("btAsset", "coin"); // 검증 대상: 코인 / 주식
+  const keyOf = (cfg) => asset === "stock" ? `stock|${cfg.btStocks}|${cfg.btBars}`
+    : `coin|${cfg.btCoins}|${cfg.btBars}|${cfg.minValueEok}|${units.join(",")}`;
+  const curAsset = () => result?.asset ?? asset;
+  const nameOf = (f) => (typeof f.name === "object" ? f.name[curAsset()] : f.name);
+  const descOf = (f, cfg) => { const d = typeof f.desc === "function" ? f.desc(cfg) : f.desc;
+    return typeof d === "object" ? d[curAsset()] : d; };
+
+  // 주식: 코스피·코스닥 시가총액 상위 일봉 + (일봉을 묶은) 주봉 + 시장 지수 일봉
+  async function loadStocks(cfg, onProgress, isCancelled) {
+    const list = [];
+    for (const kr of ["KOSPI", "KOSDAQ"]) {
+      const r = await Api.getKrStocks(kr, Math.min(100, cfg.btStocks));
+      list.push(...r.stocks.slice(0, cfg.btStocks).map((s) => ({ ...s, kr })));
+    }
+    const index = {};
+    for (const kr of ["KOSPI", "KOSDAQ"]) index[kr] = await Api.getKrIndex(kr, cfg.btBars + 60);
+    const coins = [];
+    for (let i = 0; i < list.length; i++) {
+      if (isCancelled()) return null;
+      const s = list[i];
+      onProgress(i, list.length, { korean_name: `${s.name} 일봉` });
+      let daily = [];
+      try { daily = await Api.getCandles(`KRX-${s.code}`, "1d", cfg.btBars); } catch { /* 빈 종목은 건너뜀 */ }
+      // 계산은 '마지막 봉 = 진행 중'으로 보고 뺀다 (장 마감 뒤에도 하루를 덜 쓸 뿐 미래를 보지는 않는다)
+      coins.push({ market: `KRX-${s.code}`, name: s.name, kr: s.kr, bars: { "1d": daily, "1w": Api.krWeekly(daily) }, bench: index[s.kr] });
+    }
+    onProgress(list.length, list.length, null);
+    return { key: keyOf(cfg), asset: "stock", units: ["1d"], at: new Date(), coins, index };
+  }
 
   // ---------- 데이터 받기 ----------
   async function load(cfg, markets, onProgress, isCancelled) {
@@ -68,7 +112,7 @@ const Backtest = (() => {
     onProgress(steps, steps, null);
     const btc = coins.find((c) => c.market === "KRW-BTC");
     return {
-      key: `${cfg.btCoins}|${cfg.btBars}|${cfg.minValueEok}|${want.join(",")}`,
+      key: keyOf(cfg), asset: "coin",
       units: want, at: new Date(),
       coins: coins.filter((c) => c.market !== "KRW-BTC" || btcInTop),
       btc: btc.bars,
@@ -106,12 +150,14 @@ const Backtest = (() => {
   }
 
   function evaluate(d, cfg) {
-    const out = { units: {}, at: d.at, coins: d.coins.length };
-    const btc4 = d.btc["4h"]?.length ? trendState(d.btc["4h"]) : null;
+    const P = PROFILES[d.asset];
+    const out = { units: {}, at: d.at, coins: d.coins.length, asset: d.asset };
+    // 시장 추세(필터)와 비교 대상 봉: 코인 = BTC (4시간봉 추세, 같은 봉 수익률) / 주식 = 그 종목 시장 지수 일봉
+    const btcTrend = d.asset === "coin" ? (d.btc["4h"]?.length ? trendState(d.btc["4h"]) : null) : null;
+    const idxTrend = d.asset === "stock"
+      ? Object.fromEntries(Object.entries(d.index).map(([k, b]) => [k, b.length ? trendState(b) : null])) : null;
     for (const u of d.units) {
       const len = UNIT_SEC[u], [h1, h2] = HOLD[u];
-      const btcBars = d.btc[u] ?? [];
-      const btcIdx = new Map(btcBars.map((b, i) => [b.time, i]));
       const trades = [];
       let from = Infinity, to = -Infinity;
       for (const coin of d.coins) {
@@ -119,7 +165,10 @@ const Backtest = (() => {
         if (!bars || bars.length < 120) continue;
         const n = bars.length, lastClosed = n - 2;
         from = Math.min(from, bars[0].time); to = Math.max(to, bars[lastClosed].time);
-        const htf = u !== "4h" && coin.bars["4h"]?.length ? trendState(coin.bars["4h"]) : null;
+        const htf = u !== P.htfUnit && coin.bars[P.htfUnit]?.length ? trendState(coin.bars[P.htfUnit]) : null;
+        const bt = d.asset === "coin" ? btcTrend : idxTrend[coin.kr];
+        const btcBars = d.asset === "coin" ? d.btc[u] ?? [] : coin.bench ?? [];
+        const btcIdx = new Map(btcBars.map((b, i) => [b.time, i]));
         const vols = bars.map((b) => b.volume);
         for (const s of Ind.signals(bars)) {
           const e = s.i + 1;
@@ -137,16 +186,16 @@ const Backtest = (() => {
           let prevHigh = -Infinity;
           for (let k = Math.max(0, s.i - cfg.breakoutBars); k < s.i; k++) prevHigh = Math.max(prevHigh, bars[k].high);
           const zone = s.side === "buy" ? Ind.volumeZones(bars.slice(0, s.i + 1), s.price).above : null;
-          const jb = btc4 ? lastClosedBefore(btc4.bars, 14400, endSec) : -1;
-          const jh = htf ? lastClosedBefore(htf.bars, 14400, endSec) : -1;
+          const jb = bt ? lastClosedBefore(bt.bars, P.benchLen, endSec) : -1;
+          const jh = htf ? lastClosedBefore(htf.bars, P.htfLen, endSec) : -1;
           const f = {
-            btc: jb >= 0 ? btc4.up(jb) : null,
+            btc: jb >= 0 ? bt.up(jb) : null,
             htf: htf ? (jh >= 0 ? htf.aligned(jh) : null) : null,
             vol: avg > 0 ? vols[s.i] >= avg * cfg.volBoost : null,
             brk: Number.isFinite(prevHigh) ? s.price > prevHigh : null,
             zone: s.side === "buy" ? (!zone || (zone.low / s.price - 1) * 100 >= cfg.zoneRoomPct) : null,
           };
-          trades.push({ market: coin.market, name: coin.name, unit: u, kind: s.kind, side: s.side,
+          trades.push({ market: coin.market, name: coin.name, kr: coin.kr, unit: u, kind: s.kind, side: s.side,
             t: bars[s.i].time, entry: bars[e].open, r, f });
         }
       }
@@ -172,8 +221,10 @@ const Backtest = (() => {
     };
   }
 
+  const feeOf = (cfg) => (curAsset() === "stock" ? cfg.btFeeStockPct : cfg.btFeePct);
   function rowsFor(unitRes, kindDef, cfg) {
-    const fee = cfg.btFeePct / 100;
+    const fee = feeOf(cfg) / 100;
+    const P = PROFILES[curAsset()];
     const sign = kindDef.side === "buy" ? 1 : -1;
     const all = unitRes.trades.filter((t) => t.kind === kindDef.kind);
     const half = (list, first) => list.filter((t) => (first ? t.t < unitRes.mid : t.t >= unitRes.mid));
@@ -184,8 +235,9 @@ const Backtest = (() => {
     });
     const rows = [row(kindDef.name, all, null)];
     if (kindDef.side === "buy") {
-      const fs = FILTERS.filter((f) => !f.units || f.units.includes(all[0]?.unit ?? ""));
-      for (const f of fs) rows.push(row(`+ ${f.name}`, all.filter((t) => t.f[f.id] === true), f));
+      const u = all[0]?.unit ?? "";
+      const fs = FILTERS.filter((f) => f.id !== "htf" || u !== P.htfUnit);
+      for (const f of fs) rows.push(row(`+ ${nameOf(f)}`, all.filter((t) => t.f[f.id] === true), f));
       if (fs.length > 1) rows.push(row("+ 위 조건 모두", all.filter((t) => fs.every((f) => t.f[f.id] === true)), { id: "all" }));
     }
     return rows;
@@ -209,48 +261,56 @@ const Backtest = (() => {
     const d = new Date(sec * 1000);
     return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
   };
+  const dayTextY = (sec) => `${String(new Date(sec * 1000).getUTCFullYear()).slice(2)}/${dayText(sec)}`; // 26/12/3
   const barTime = (sec, u) => {
     const d = new Date(sec * 1000);
     return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
   };
 
   function unitPicker() {
-    return `<div class="bt-units">검증할 봉:
-      ${["15m", "1h", "4h"].map((u) => `<label><input type="checkbox" data-btunit="${u}" ${units.includes(u) ? "checked" : ""}> ${UNIT_NAMES[u]}</label>`).join("")}
-      <small class="dim">봉을 바꾸면 '검색 시작'으로 다시 받아야 합니다</small></div>`;
+    const pick = ["coin", "stock"].map((a) => `<label><input type="radio" name="bt-asset" data-btasset="${a}" ${asset === a ? "checked" : ""}>
+      ${a === "coin" ? "코인" : "주식"}</label>`).join("");
+    const unitsHtml = asset === "stock" ? `<span>봉: 일봉 <small class="dim">(분봉은 약 1주일치뿐이라 제외)</small></span>`
+      : `<span>봉: ${["15m", "1h", "4h"].map((u) => `<label><input type="checkbox" data-btunit="${u}" ${units.includes(u) ? "checked" : ""}> ${UNIT_NAMES[u]}</label>`).join("")}</span>`;
+    return `<div class="bt-units">검증 대상: ${pick} · ${unitsHtml}
+      <small class="dim">대상·봉을 바꾸면 '검색 시작'으로 다시 받아야 합니다</small></div>`;
   }
 
   function render(cfg) {
     const el = $("reco-result");
-    if (!result) {
-      el.innerHTML = unitPicker() + `<p class="dim">'검색 시작'을 누르면 거래대금 상위 ${cfg.btCoins}개 코인의 과거 봉
-        ${cfg.btBars}개씩을 받아 매수/매도 후보 규칙을 돌려 봅니다 (봉 2개 기준 약 30~60초).</p>`;
+    if (!result || result.asset !== asset) {
+      el.innerHTML = unitPicker() + (asset === "stock"
+        ? `<p class="dim">'검색 시작'을 누르면 코스피·코스닥 각각 시가총액 상위 ${cfg.btStocks}종목(ETF 제외)의 일봉 ${cfg.btBars}개씩과
+          두 시장 지수를 받아 매수/매도 후보 규칙을 돌려 봅니다 (약 20~40초). 결과는 1일·5일 뒤, 그 종목 시장 지수와 비교.</p>`
+        : `<p class="dim">'검색 시작'을 누르면 거래대금 상위 ${cfg.btCoins}개 코인의 과거 봉
+          ${cfg.btBars}개씩을 받아 매수/매도 후보 규칙을 돌려 봅니다 (봉 2개 기준 약 30~60초).</p>`);
       return;
     }
-    const fee = cfg.btFeePct;
-    let html = unitPicker() + `<p class="dim">받은 시각 ${result.at.toLocaleTimeString("ko-KR")} · 코인 ${result.coins}개
-      · 수수료 왕복 ${fee}% 반영 (매수 후보만) · 조건 설정을 바꾸면 받은 봉으로 바로 다시 계산합니다</p>`;
+    const P = PROFILES[result.asset];
+    const fee = feeOf(cfg);
+    let html = unitPicker() + `<p class="dim">받은 시각 ${result.at.toLocaleTimeString("ko-KR")} · ${P.what} ${result.coins}개
+      · ${result.asset === "stock" ? "왕복 비용(수수료+거래세)" : "수수료 왕복"} ${fee}% 반영 (매수 후보만) · 조건 설정을 바꾸면 받은 봉으로 바로 다시 계산합니다</p>`;
     for (const u of Object.keys(result.units)) {
       const ur = result.units[u];
       const [h1, h2] = HOLD[u];
       if (!ur.trades.length) { html += `<h4 class="kr-h">${UNIT_NAMES[u]}봉</h4><p class="dim">신호 없음</p>`; continue; }
       const days = Math.round((ur.to - ur.from) / 86400);
-      html += `<h4 class="kr-h">${UNIT_NAMES[u]}봉 · ${dayText(ur.from)} ~ ${dayText(ur.to)} (${days}일) · 신호 ${ur.trades.length}개
-        <small class="dim">앞/뒤 절반 기준 ${barTime(ur.mid, u)}</small></h4>
+      html += `<h4 class="kr-h">${UNIT_NAMES[u]}봉 · ${dayTextY(ur.from)} ~ ${dayTextY(ur.to)} (${days}일) · 신호 ${ur.trades.length}개
+        <small class="dim">앞/뒤 절반 기준 ${u === "1d" ? dayTextY(ur.mid) : barTime(ur.mid, u)}</small></h4>
         <table class="reco-table bt-table"><thead>
         <tr><th rowspan="2">규칙 / 붙인 조건</th><th rowspan="2">신호</th>
-          <th colspan="2">4시간 뒤 (${h1}봉)</th><th colspan="4">24시간 뒤 (${h2}봉)</th>
-          <th colspan="2">24시간 평균: 앞 / 뒤 절반</th><th rowspan="2">판정</th></tr>
-        <tr><th>평균</th><th>맞은 비율</th><th>평균</th><th>맞은 비율</th><th>BTC 대비</th><th>최대↑ / ↓</th><th>앞</th><th>뒤</th></tr>
+          <th colspan="2">${P.holdNames[0]} 뒤 (${h1}봉)</th><th colspan="4">${P.holdNames[1]} 뒤 (${h2}봉)</th>
+          <th colspan="2">${P.holdNames[1]} 평균: 앞 / 뒤 절반</th><th rowspan="2">판정</th></tr>
+        <tr><th>평균</th><th>맞은 비율</th><th>평균</th><th>맞은 비율</th><th>${P.benchName} 대비</th><th>최대↑ / ↓</th><th>앞</th><th>뒤</th></tr>
         </thead><tbody>`;
       for (const kd of KINDS) {
         const rows = rowsFor(ur, kd, cfg);
         const base = rows[0];
         for (const row of rows) {
-          const title = row.filter?.desc ? (typeof row.filter.desc === "function" ? row.filter.desc(cfg) : row.filter.desc) : "";
+          const title = row.filter?.desc ? descOf(row.filter, cfg) : "";
           html += `<tr class="nohover ${row.filter ? "bt-f" : "bt-base"}" title="${esc(title)}">
             <td>${row.filter ? esc(row.name) : `<b>${row.name}</b>${kd.side === "sell" ? "<small>내리면 맞음</small>" : ""}`}</td>
-            <td class="num">${row.b.n}${row.a.n !== row.b.n ? `<small>4시간 ${row.a.n}</small>` : ""}</td>
+            <td class="num">${row.b.n}${row.a.n !== row.b.n ? `<small>${P.holdNames[0]} ${row.a.n}</small>` : ""}</td>
             <td class="num">${pc(row.a.avg)}</td><td class="num">${winCell(row.a)}</td>
             <td class="num">${pc(row.b.avg)}</td><td class="num">${winCell(row.b)}</td>
             <td class="num">${pc(row.b.vsBtc)}</td><td class="num">${pc(row.b.maxUp)} / ${pc(row.b.maxDown)}</td>
@@ -261,10 +321,10 @@ const Backtest = (() => {
         const recent = base.list.slice(-12).reverse();
         if (recent.length) {
           html += `<tr class="nohover bt-detail"><td colspan="11"><details><summary>${kd.name} 최근 신호 ${recent.length}개 보기</summary>
-            <table class="reco-table"><thead><tr><th>신호 봉</th><th>코인</th><th>진입가 (다음 봉 시가)</th><th>4시간 뒤</th><th>24시간 뒤</th>
-              <th>BTC 4시간 상승</th></tr></thead><tbody>
-            ${recent.map((t) => `<tr data-market="${t.market}" data-unit="${t.unit}">
-              <td class="num">${barTime(t.t, u)}</td><td><b>${esc(t.name)}</b><small>${t.market.slice(4)}</small></td>
+            <table class="reco-table"><thead><tr><th>신호 봉</th><th>${P.what}</th><th>진입가 (다음 봉 시가)</th><th>${P.holdNames[0]} 뒤</th><th>${P.holdNames[1]} 뒤</th>
+              <th>${P.benchShort}</th></tr></thead><tbody>
+            ${recent.map((t) => `<tr data-market="${t.market}" data-unit="${t.unit}"${t.kr ? ` data-kr-name="${esc(t.name)}" data-kr-market="${t.kr}"` : ""}>
+              <td class="num">${u === "1d" ? dayText(t.t) : barTime(t.t, u)}</td><td><b>${esc(t.name)}</b><small>${t.market.slice(4)}</small></td>
               <td class="num">${fmtPrice(t.entry)}</td><td class="num">${pc(t.r.a.ret)}</td>
               <td class="num">${t.r.b ? pc(t.r.b.ret) : `<span class="dim">대기</span>`}</td>
               <td>${t.f.btc == null ? "-" : t.f.btc ? "예" : "아니오"}</td></tr>`).join("")}
@@ -273,15 +333,15 @@ const Backtest = (() => {
       }
       html += `</tbody></table>`;
     }
-    html += `<p class="dim">평균·맞은 비율은 수수료를 뺀 값 (매도 후보는 내리면 +). BTC 대비 = 같은 구간 BTC 수익률과의 차이.
-      '판정'은 기간을 앞·뒤 절반으로 나눠 <b>두 구간 모두</b> 24시간 평균이 기본 규칙보다 나을 때만 개선으로 봅니다 (한쪽만 좋으면 우연일 수 있음).
+    html += `<p class="dim">평균·맞은 비율은 비용을 뺀 값 (매도 후보는 내리면 +). ${P.benchName} 대비 = 같은 구간 ${result.asset === "stock" ? "그 종목 시장 지수(코스피·코스닥)" : "BTC"} 수익률과의 차이.
+      '판정'은 기간을 앞·뒤 절반으로 나눠 <b>두 구간 모두</b> ${P.holdNames[1]} 평균이 기본 규칙보다 나을 때만 개선으로 봅니다 (한쪽만 좋으면 우연일 수 있음).
       줄에 마우스를 올리면 조건 내용이 보입니다. 과거 결과는 앞으로를 보장하지 않습니다.</p>`;
     el.innerHTML = html;
   }
 
   // '검색 시작': 봉을 새로 받고 계산
   async function run(cfg, markets, onProgress, isCancelled) {
-    const d = await load(cfg, markets, onProgress, isCancelled);
+    const d = asset === "stock" ? await loadStocks(cfg, onProgress, isCancelled) : await load(cfg, markets, onProgress, isCancelled);
     if (!d) return null;
     data = d;
     result = evaluate(d, cfg);
@@ -291,11 +351,13 @@ const Backtest = (() => {
   // 조건 설정을 바꿨을 때: 받은 봉으로 다시 계산 (받을 범위가 바뀌었으면 그대로 둔다)
   function recalc(cfg) {
     if (!data) return;
-    if (data.key !== `${cfg.btCoins}|${cfg.btBars}|${cfg.minValueEok}|${data.units.join(",")}`) return;
+    if (data.key !== keyOf(cfg)) return;
     result = evaluate(data, cfg);
   }
 
   $("reco-result").addEventListener("change", (e) => {
+    const a = e.target.dataset?.btasset;
+    if (a) { asset = a; store.set("btAsset", a); render(reco.cfg); return; }
     const u = e.target.dataset?.btunit;
     if (!u) return;
     const set = new Set(units);

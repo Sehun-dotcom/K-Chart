@@ -14,6 +14,9 @@ const Scan = (() => {
     osLow: 25,         // 과매도 반등: 4시간 RSI 하한
     osHigh: 30,        // 과매도 반등: 4시간 RSI 상한
     patternMaxAgo: 10, // 차트 패턴: 이 봉 수보다 오래전에 돌파한 패턴은 목록에서 뺀다
+    stMinValueEok: 50, // 주식 정렬: 최근 20일 평균 거래대금 하한 (억 원)
+    stRsiMax: 70,      // 주식 정렬: 일봉 RSI 이 값 이상 제외 (추격 방지)
+    stMaxGapPct: 10,   // 주식 정렬: 일봉 종가가 MA20보다 이 % 넘게 위면 제외 (추격 방지)
   };
 
   const UNITS = ["15m", "1h", "4h"];
@@ -183,5 +186,98 @@ const Scan = (() => {
     return { results };
   }
 
-  return { DEFAULTS, run };
+  // ---------- 주식 정렬 (국내주식, 일봉·주봉) ----------
+  // 코인 '상승 정렬'을 주식에 옮긴 것. 주식은 분봉이 약 1주일치뿐이라 일봉·주봉 두 개로 본다.
+  //  - 두 봉 모두: 종가 > MA20, MA20 상승 (5봉 전 대비), 종가 > VWMA100  (MA20 = 주식 '기본' 프리셋 선)
+  //  - 제외: 20일 평균 거래대금 부족, 일봉 RSI 과열, 일봉 MA20에서 너무 벌어짐
+  //  - 가점: 거래량 증가, 20일 고점 돌파, 위 매물대 여유, 외국인·기관 함께 순매수 (최근 날짜, 각각 거래량의 N%)
+  //  - 무효 가격: 일봉 MA20. 코스피 지수 추세(종가 > MA50, MA50 상승)를 함께 표시
+  //  마감된 봉만: 오늘 봉은 장 마감 전이면 빼고, 주봉은 마감된 일봉을 묶어 만든 뒤 이번 주(진행 중)는 뺀다.
+  const ST_DAILY = 700; // 주봉 VWMA100(100주)에 충분한 일봉 수
+  function stockUnitState(bars) {
+    if (bars.length < NEED) return null;
+    const closes = bars.map((b) => b.close), vols = bars.map((b) => b.volume);
+    const ma20 = Ind.sma(closes, 20), vw = Ind.vwma(closes, vols, 100);
+    return { bars, close: closes.at(-1), ma20: ma20.at(-1), ma20Slope: Ind.slope(ma20, 5), vwma100: vw.at(-1),
+      rsi: Ind.rsi(closes, 14).at(-1) };
+  }
+  const stockOk = (s) => !!s && s.close > s.ma20 && s.ma20Slope > 0 && s.close > s.vwma100;
+
+  function judgeStock(d, w, cfg) {
+    if (!d || !w) return { ok: false, excluded: "봉 부족" };
+    const value20 = d.bars.slice(-20).reduce((a, b) => a + b.close * b.volume, 0) / 20;
+    if (value20 < cfg.stMinValueEok * 1e8) return { ok: false, excluded: "거래대금 부족" };
+    if (!stockOk(d) || !stockOk(w)) return { ok: false };
+    if (d.rsi >= cfg.stRsiMax) return { ok: false, excluded: "RSI 과열" };
+    const gap = (d.close / d.ma20 - 1) * 100;
+    if (gap > cfg.stMaxGapPct) return { ok: false, excluded: "MA20 이격 과다" };
+    const bonus = [];
+    const vols = d.bars.map((b) => b.volume);
+    const avg = vols.slice(-21, -1).reduce((a, v) => a + v, 0) / 20;
+    if (avg > 0 && vols.at(-1) >= avg * cfg.volBoost) bonus.push(`거래량 ${(vols.at(-1) / avg).toFixed(1)}배`);
+    const prevHigh = Math.max(...d.bars.slice(-1 - cfg.breakoutBars, -1).map((b) => b.high));
+    if (d.close > prevHigh) bonus.push(`${cfg.breakoutBars}일 고점 돌파`);
+    const zone = Ind.volumeZones(d.bars, d.close).above;
+    const room = zone ? (zone.low / d.close - 1) * 100 : null;
+    if (room == null || room >= cfg.zoneRoomPct) bonus.push(room == null ? "위 매물대 없음" : `위 매물대까지 +${room.toFixed(1)}%`);
+    return {
+      ok: true,
+      reasons: ["일봉·주봉 모두 종가 > MA20, MA20 상승, 종가 > VWMA100",
+        `일봉 RSI ${d.rsi.toFixed(0)} · MA20 이격 +${gap.toFixed(1)}%`, `20일 평균 거래대금 ${Math.round(value20 / 1e8).toLocaleString("ko-KR")}억`],
+      bonus, score: bonus.length, invalidPrice: d.ma20, invalidText: "일봉이 MA20 아래로 마감", value24h: value20,
+    };
+  }
+
+  async function runStock(cfg, onProgress, isCancelled) {
+    const startedAt = new Date();
+    const excluded = {};
+    const addEx = (why) => { excluded[why] = (excluded[why] ?? 0) + 1; };
+    const list = [];
+    for (const kr of ["KOSPI", "KOSDAQ"]) {
+      const r = await Api.getKrStocks(kr, Math.min(100, cfg.krTopN));
+      list.push(...r.stocks.map((s) => ({ ...s, kr })));
+    }
+    // 코스피 지수 추세 (경고용)
+    const idx = Api.krClosedOnly(await Api.getKrIndex("KOSPI", 200));
+    const ic = idx.map((b) => b.close), ima = Ind.sma(ic, 50);
+    const above = ic.at(-1) > ima.at(-1), rising = Ind.slope(ima, 5) > 0;
+    const bench = {
+      label: above && rising ? "상승 (종가 > MA50, MA50 상승)" : !above && !rising ? "하락 (종가 < MA50, MA50 하락)"
+        : `혼조 (종가 ${above ? ">" : "<"} MA50, MA50 ${rising ? "상승" : "하락"})`,
+      warn: !rising,
+    };
+    const results = [];
+    for (let i = 0; i < list.length; i++) {
+      if (isCancelled()) return null;
+      const s = list[i];
+      onProgress(i, list.length, { korean_name: s.name });
+      try {
+        const daily = Api.krClosedOnly(await Api.getCandles(`KRX-${s.code}`, "1d", ST_DAILY));
+        const weekly = Api.krWeekly(daily);
+        // 이번 주가 아직 안 끝났으면 (금요일 장 마감 전) 마지막 주는 진행 중 → 뺀다
+        const now = Api.kstNow(), wd = now.getUTCDay(), m = now.getUTCHours() * 60 + now.getUTCMinutes();
+        const thisMon = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9) / 1000 - ((wd + 6) % 7) * 86400;
+        const weekDone = wd === 6 || wd === 0 || (wd === 5 && m >= 15 * 60 + 40);
+        if (!weekDone && weekly.at(-1)?.time === thisMon) weekly.pop();
+        const r = judgeStock(stockUnitState(daily), stockUnitState(weekly), cfg);
+        if (r.excluded) addEx(r.excluded);
+        if (!r.ok) continue;
+        // 가점: 외국인·기관 함께 순매수 (통과한 종목만 조회)
+        try {
+          const t = (await Api.getKrTrend(s.code, 3)).find((x) => x.volume);
+          const min = cfg.krMinRatio / 100;
+          if (t && t.foreign / t.volume >= min && t.organ / t.volume >= min) { r.bonus.push("외국인·기관 함께 순매수"); r.score++; }
+        } catch { /* 수급 조회 실패는 가점만 빠진다 */ }
+        results.push({ ...r, market: `KRX-${s.code}`, name: s.name, kr: s.kr, unit: "1d", price: s.price });
+      } catch {
+        addEx("조회 실패");
+      }
+    }
+    onProgress(list.length, list.length, null);
+    results.sort((a, b) => b.score - a.score || b.value24h - a.value24h);
+    return { mode: "strise", results, excluded, btc: bench, benchName: "코스피 지수 일봉 추세", checked: list.length,
+      startedAt, finishedAt: new Date() };
+  }
+
+  return { DEFAULTS, run, runStock };
 })();

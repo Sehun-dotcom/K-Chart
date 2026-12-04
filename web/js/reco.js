@@ -6,18 +6,23 @@ const RECO_FIELDS = [
   ["minValueEok", "24시간 거래대금 하한", "억 원", "both"],
   ["rsiMax", "15분·1시간 RSI 이 값 이상 제외", "", "rising"],
   ["maxGapPct", "1시간 MA50 이격 이 % 초과 제외", "%", "rising"],
-  ["volBoost", "가점: 1시간 거래량 20봉 평균의", "배 이상", "rising,bt"],
-  ["breakoutBars", "가점: 1시간 종가가 앞선 N봉 최고가 돌파", "봉", "rising,bt"],
-  ["zoneRoomPct", "가점: 위 매물대까지 여유", "% 이상", "rising,bt"],
+  ["volBoost", "가점: 거래량이 20봉 평균의 (코인 1시간봉 / 주식 일봉)", "배 이상", "rising,bt,strise"],
+  ["breakoutBars", "가점: 종가가 앞선 N봉 최고가 돌파", "봉", "rising,bt,strise"],
+  ["zoneRoomPct", "가점: 위 매물대까지 여유", "% 이상", "rising,bt,strise"],
   ["osLow", "4시간 RSI 하한", "", "oversold"],
   ["osHigh", "4시간 RSI 상한", "", "oversold"],
   ["patternMaxAgo", "이 봉 수보다 오래전에 돌파한 패턴은 제외", "봉", "pattern"],
-  ["krTopN", "코스피·코스닥 각각 시가총액 상위 (최대 100)", "종목", "krflow"],
-  ["krMinRatio", "외국인·기관 각각 순매수가 그날 거래량의", "% 이상", "krflow"],
+  ["krTopN", "코스피·코스닥 각각 시가총액 상위 (최대 100)", "종목", "krflow,strise"],
+  ["krMinRatio", "외국인·기관 각각 순매수가 그날 거래량의", "% 이상", "krflow,strise"],
+  ["stMinValueEok", "주식: 최근 20일 평균 거래대금 하한", "억 원", "strise"],
+  ["stRsiMax", "주식: 일봉 RSI 이 값 이상 제외", "", "strise"],
+  ["stMaxGapPct", "주식: 일봉 MA20 이격 이 % 초과 제외", "%", "strise"],
   ["krMinDays", "외국인·기관이 함께 순매수한 연속 일수", "일 이상", "krflow"],
   ["btCoins", "검증: 거래대금 상위 코인 수", "개", "bt"],
   ["btBars", "검증: 봉마다 받을 과거 봉 수", "개", "bt"],
   ["btFeePct", "검증: 왕복 수수료", "%", "bt"],
+  ["btStocks", "검증(주식): 코스피·코스닥 각각 시가총액 상위", "종목", "bt"],
+  ["btFeeStockPct", "검증(주식): 왕복 비용 (수수료+거래세)", "%", "bt"],
 ];
 const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...Backtest.DEFAULTS };
 
@@ -30,8 +35,11 @@ const MODE_DESC = {
   krflow: "국내주식: 주도 섹터 후보(업종별 외국인+기관 순매수 합)와 외국인·기관이 함께 순매수하는 종목 (코스피·코스닥 시가총액 상위, ETF 제외). "
     + "순매수 수량이 그날 거래량에서 차지하는 비율과 함께 산 연속 일수로 봅니다. 연속 일수가 긴 순서. "
     + "데이터: 네이버 금융 (연기금 구분 없음, 기관 = 연기금 포함 합계).",
-  bt: "검증: 차트의 매수/매도 후보 규칙을 과거 봉에 그대로 돌려 4시간·24시간 뒤 결과를 봅니다. "
-    + "진입은 신호 봉 다음 봉 시가, 마감된 봉만. 아래 '붙인 조건'은 이 앱에 이미 있는 기준(가점·BTC 추세)을 하나씩 더했을 때입니다.",
+  strise: "국내주식 (코스피·코스닥 시가총액 상위, ETF 제외): 마감된 일봉·주봉이 모두 종가 > MA20, MA20 상승 중, 종가 > VWMA100인 종목. "
+    + "거래대금이 적거나, 일봉 RSI 과열이거나, MA20에서 너무 벌어진 종목은 뺍니다. 점수 = 가점 개수 (외국인·기관 함께 순매수 포함). "
+    + "주식은 분봉이 약 1주일치뿐이라 일봉·주봉으로 봅니다. 성과 기록에는 저장하지 않습니다.",
+  bt: "검증: 차트의 매수/매도 후보 규칙을 과거 봉에 그대로 돌려 일정 시간 뒤 결과를 봅니다 (코인 4시간·24시간, 주식 1일·5일). "
+    + "진입은 신호 봉 다음 봉 시가, 마감된 봉만. 아래 '붙인 조건'은 이 앱에 이미 있는 기준(가점·BTC 또는 시장 지수 추세)을 하나씩 더했을 때입니다.",
 };
 const PATTERN_UNIT_NAMES = { "1h": "1시간", "4h": "4시간", "1d": "일" };
 
@@ -81,7 +89,7 @@ function renderReco() {
     ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
         · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
     : `<div class="btc ${r.btc.warn ? "warn" : ""}">
-    비트코인 4시간 추세: <b>${r.btc.label}</b>${r.btc.warn ? " — 하락 추세에서는 후보도 함께 밀리기 쉽습니다" : ""}</div>`;
+    ${r.benchName ?? "비트코인 4시간 추세"}: <b>${r.btc.label}</b>${r.btc.warn ? " — 하락 추세에서는 후보도 함께 밀리기 쉽습니다" : ""}</div>`;
 
   const ex = Object.entries(r.excluded).map(([k, v]) => `${k} ${v}`).join(" · ");
   const head = `<p class="dim">기준 ${fmtTime(r.finishedAt)} (시작 ${fmtTime(r.startedAt)}) · 조회 ${r.checked}개
@@ -101,11 +109,12 @@ function renderReco() {
 
   if (r.mode === "pattern") { $("reco-result").innerHTML = head + patternTable(r.results); return; }
 
-  const rows = r.results.map((c, i) => `<tr data-market="${c.market}">
+  const scored = r.mode !== "oversold";
+  const rows = r.results.map((c, i) => `<tr data-market="${c.market}"${c.unit ? ` data-unit="${c.unit}"` : ""}${c.kr ? ` data-kr-name="${esc(c.name)}" data-kr-market="${c.kr}"` : ""}>
       <td class="rank">${i + 1}</td>
       <td><b>${esc(c.name)}</b><small>${c.market.slice(4)}</small></td>
       <td class="num">${fmtPrice(c.price)}</td>
-      <td class="num score">${r.mode === "rising" ? c.score : c.reasons[0].split(" ").at(-1)}</td>
+      <td class="num score">${scored ? c.score : c.reasons[0].split(" ").at(-1)}</td>
       <td>${c.reasons.map((x) => `<div>${esc(x)}</div>`).join("")}
           ${c.bonus.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</td>
       <td class="num"><b>${fmtPrice(c.invalidPrice)}</b><small>${esc(c.invalidText)}</small>
@@ -113,7 +122,7 @@ function renderReco() {
     </tr>`).join("");
 
   $("reco-result").innerHTML = head + `<table class="reco-table">
-    <thead><tr><th></th><th>후보</th><th>현재가</th><th>${r.mode === "rising" ? "점수" : "RSI"}</th>
+    <thead><tr><th></th><th>후보</th><th>현재가</th><th>${scored ? "점수" : "RSI"}</th>
       <th>통과한 조건 / 가점</th><th>무효 가격</th></tr></thead>
     <tbody>${rows}</tbody></table>
     <p class="dim">후보는 상승을 보장하지 않습니다. 줄을 누르면 차트로 이동합니다.</p>`;
@@ -330,7 +339,9 @@ $("reco-run").addEventListener("click", async () => {
       $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
     };
     const cancelled = () => reco.running !== token;
-    const result = mode === "bt"
+    const result = mode === "strise"
+      ? await Scan.runStock({ ...reco.cfg }, progress, cancelled)
+      : mode === "bt"
       ? await Backtest.run({ ...reco.cfg }, state.markets, progress, cancelled)
       : mode === "krflow"
       ? await KrFlow.run({ ...reco.cfg }, progress, cancelled,
@@ -379,7 +390,18 @@ $("reco-result").addEventListener("click", (e) => {
   state.market = tr.dataset.market;
   state.unit = unit;
   store.set("market", state.market);
-  store.set("unit", unit);
+  if (isStock()) { // 주식 후보: 목록도 주식으로
+    if (tr.dataset.krName) state.stockInfo.set(state.market, { market: state.market, korean_name: tr.dataset.krName, kr: tr.dataset.krMarket });
+    rememberStock(state.market);
+    state.asset = "stock";
+    store.set("asset", "stock");
+    store.set("unitStock", unit);
+    loadStocks(true);
+  } else {
+    state.asset = "coin";
+    store.set("asset", "coin");
+    store.set("unit", unit);
+  }
   setView("chart");
   if (tr.dataset.tool) Tools.setTool(tr.dataset.tool); // 차트 패턴 후보는 패턴 도구를 켠 채로 연다
   renderList();

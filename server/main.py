@@ -162,6 +162,14 @@ async def kr_candles(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$"),
     return await naver_get(f"{code}/{unit}", {"startDateTime": start, "endDateTime": end}, base=NAVER_CHART)
 
 
+@app.get("/api/kr/index")
+async def kr_index(code: str = Query(..., pattern=r"^(KOSPI|KOSDAQ)$"),
+                   start: str = Query(..., pattern=r"^[0-9]{12}$"), end: str = Query(..., pattern=r"^[0-9]{12}$")):
+    """코스피·코스닥 지수 일봉 (비교·시장 추세용)."""
+    return await naver_get(f"{code}/day", {"startDateTime": start, "endDateTime": end},
+                           base="https://api.stock.naver.com/chart/domestic/index")
+
+
 @app.get("/api/kr/search")
 async def kr_search(q: str = Query(..., min_length=1, max_length=30)):
     """종목 이름·코드 검색 (네이버 자동완성)."""
