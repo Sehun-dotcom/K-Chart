@@ -36,9 +36,15 @@ const MktFlowBt = (() => {
     const base = st(sig);
     const group = (key, extra = []) => [...NAMES.map((n) => ({ name: n, ...st(sig.filter((x) => x[key] === n)) })), ...extra];
     const hedge = sig.filter((x) => x.c1 === NAMES[1]);
+    const all = MktFlow.loadProgram(), prog = Object.fromEntries(Object.entries(all).filter(([, v]) => v.final));
     const daily = group("c1", [
       { name: "　└ 베이시스 + (선물이 비쌈)", sub: true, ...st(hedge.filter((x) => x.basis != null && x.basis > 0)) },
       { name: "　└ 베이시스 0 이하", sub: true, ...st(hedge.filter((x) => x.basis != null && x.basis <= 0)) },
+      // 프로그램 기록이 쌓인 날만 (이 기기에서 연 날). 표본이 쌓이기 전에는 '표본 적음'
+      { name: "　└ 프로그램 차익 매수 ≥ 비차익 (기록된 날)", sub: true,
+        ...st(hedge.filter((x) => prog[x.date] && prog[x.date].arb > 0 && prog[x.date].arb >= Math.max(0, prog[x.date].nonArb))) },
+      { name: "　└ 프로그램 비차익 매수 쪽 (기록된 날)", sub: true,
+        ...st(hedge.filter((x) => prog[x.date] && prog[x.date].nonArb > 0 && prog[x.date].nonArb > prog[x.date].arb)) },
     ]);
     return { long, at: new Date(), from: sig[0]?.date, to: sig.at(-1)?.date, mid, base, daily, five: group("c5"), recent: sig.slice(-12).reverse() };
   }
@@ -97,7 +103,7 @@ const MktFlowBt = (() => {
       </tbody></table></details>
       <p class="dim">신호는 그날 장 마감 뒤 값이라 진입은 다음 날 시가로 셉니다 (비용 없음, 지수 기준). 5일 뒤 결과는 날마다 겹쳐서
         실제 독립 표본은 날 수보다 적습니다. 판정은 앞·뒤 절반 <b>두 구간 모두</b> 5일 평균이 전체 평균보다 높거나 낮을 때만 표시합니다.
-        프로그램 차익·비차익은 과거 자료가 없어 빠졌고, 대신 '현물 매수 · 선물 매도'를 베이시스 부호로 나눴습니다.
+        '현물 매수 · 선물 매도'는 베이시스 부호로, 그리고 프로그램 차익/비차익으로 나눴습니다. 프로그램은 과거 자료가 없어 이 기기에서 시장 수급을 연 날만 쌓이므로 처음에는 '표본 적음'입니다.
         과거 결과는 앞으로를 보장하지 않습니다.</p>`;
   }
 

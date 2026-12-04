@@ -92,18 +92,20 @@ const MktFlow = (() => {
     const dLeft = exp ? Math.round((Date.parse(exp) - Date.parse(r0.date)) / 86400000) : null;
     const p = d.program;
     const futEok = toEok(r0.futForeign, r0.futClose ?? r0.k200);
+    const prog = loadProgram(), progDays = Object.values(prog).filter((v) => v.final).length;
     const table = `<table class="mkt-table"><tr><th>날짜</th><th>코스피</th><th>외국인 현물<br>억원</th><th>외국인 선물<br>계약</th>
-      <th>기관 선물<br>계약</th><th>베이시스</th><th>미결제약정</th></tr>${rows.slice(0, 7).map((r) => `<tr>
+      <th>기관 선물<br>계약</th><th>베이시스</th><th>미결제약정</th><th>프로그램<br>차익 / 비차익</th></tr>${rows.slice(0, 7).map((r) => `<tr>
       <td>${md(r.date)}${r.provisional ? " <small>잠정</small>" : ""}</td>
       <td class="${cls(r.kospiPct)}">${r.kospiPct >= 0 ? "+" : ""}${r.kospiPct.toFixed(2)}%</td>
       <td class="${cls(r.spotForeign)}">${sgn(r.spotForeign)}</td>
       <td class="${cls(r.futForeign)}">${r.futForeign == null ? "-" : sgn(r.futForeign)}</td>
       <td class="${cls(r.futInst)}">${r.futInst == null ? "-" : sgn(r.futInst)}</td>
       <td>${r.basis == null ? "-" : (r.basis >= 0 ? "+" : "") + r.basis.toFixed(2)}</td>
-      <td>${r.oi == null ? "-" : r.oi.toLocaleString("ko-KR")}</td></tr>`).join("")}</table>
+      <td>${r.oi == null ? "-" : r.oi.toLocaleString("ko-KR")}</td>
+      <td>${prog[r.date] ? `<span class="${cls(prog[r.date].arb)}">${sgn(prog[r.date].arb)}</span> / <span class="${cls(prog[r.date].nonArb)}">${sgn(prog[r.date].nonArb)}</span>${prog[r.date].final ? "" : " <small>잠정</small>"}` : "-"}</td></tr>`).join("")}</table>
       <p class="dim">현물 = 코스피 (다음), 선물 = 코스피200 선물 전체 월물 합 (다음, 계약). 1계약 ≈ 선물 가격 × 25만 원.
       베이시스 = 선물 종가 − 코스피200 종가 (네이버, 끝난 날만). 미결제약정 = ${d.months.join(" + ")} 합.
-      오늘 18시 전 투자자별 값은 잠정.</p>`;
+      오늘 18시 전 투자자별 값은 잠정. 프로그램은 과거 자료가 없어 이 기기에서 연 날만 쌓임 (확정 ${progDays}일, 억원).</p>`;
     return `<div class="btc mkt">
       <div>시장 수급 (외국인) ${md(r0.date)}${r0.provisional ? " 잠정" : ""}: <b>${c0.name}</b>
         — 현물 <span class="${cls(r0.spotForeign)}">${sgn(r0.spotForeign)}억</span>,
@@ -121,11 +123,24 @@ const MktFlow = (() => {
   }
 
   // 화면용: 캐시가 있으면 바로 그리고, 오래됐으면 새로 받아 rerender를 부른다
+  // 프로그램 매매 기록: 과거 값을 주는 곳이 없어 받을 때마다 날짜별로 기기에 쌓는다 (krProgram).
+  // 장 마감(15:40) 전 오늘 값은 잠정(final=false), 그 뒤·지난 날 값은 확정. 확정 값은 잠정 값으로 덮지 않는다
+  function loadProgram() { try { return JSON.parse(localStorage.getItem("krProgram") ?? "{}"); } catch { return {}; } }
+  function recordProgram(p) {
+    if (!p) return;
+    const now = Api.kstNow(), today = now.toISOString().slice(0, 10);
+    const final = p.date < today || now.getUTCHours() * 60 + now.getUTCMinutes() >= 15 * 60 + 40;
+    const store = loadProgram();
+    if (store[p.date]?.final && !final) return;
+    store[p.date] = { arb: p.arb, nonArb: p.nonArb, total: p.total, final };
+    try { localStorage.setItem("krProgram", JSON.stringify(store)); } catch { /* 저장 공간 부족 */ }
+  }
+
   function box(rerender) {
     if (!loading && Date.now() - at > STALE_MS) {
       loading = true;
       Api.getMarketFlow(10)
-        .then((d) => { cache = d; err = ""; })
+        .then((d) => { cache = d; err = ""; recordProgram(d.program); })
         .catch((e) => { err = e.message; })
         .finally(() => { loading = false; at = Date.now(); rerender?.(); });
     }
@@ -134,5 +149,5 @@ const MktFlow = (() => {
     return `<div class="btc">시장 수급 불러오는 중…</div>`;
   }
 
-  return { box, html, combo, nextExpiry, setOpen: (v) => { open = v; }, getCache: () => cache };
+  return { box, html, combo, nextExpiry, loadProgram, setOpen: (v) => { open = v; }, getCache: () => cache };
 })();
