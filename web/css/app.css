@@ -282,3 +282,4 @@ body:not(.stock) .stock-only { display: none; }
 .mkt-table th, .mkt-table td { padding: 2px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .mkt-table th { font-weight: 500; color: var(--text-dim); }
 .mkt-table td:first-child, .mkt-table th:first-child { text-align: left; }
+.mkt-plain { margin: 4px 0; padding: 6px 8px; background: var(--bg-soft); border-radius: 4px; line-height: 1.6; }

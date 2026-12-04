@@ -48,6 +48,29 @@ const MktFlow = (() => {
     return parts.join("<br>");
   }
 
+  // 쉬운 말 풀이 (규칙으로 만든 문장, 판단은 '후보')
+  const SAY = {
+    "현선 동반 매수": "주식(현물)과 선물을 함께 사요 → 오르는 쪽에 거는 모습",
+    "현선 동반 매도": "주식과 선물을 함께 팔아요 → 내리는 쪽에 거는 모습",
+    "현물 매수 · 선물 매도": "주식은 사면서 선물은 팔아요 → 주식은 들고 시장 하락은 막는(헤지) 모습, 또는 차익거래",
+    "현물 매도 · 선물 매수": "주식은 팔고 선물은 사요 → 주식은 줄이되 시장은 오를 거라 보는 모습, 또는 차익 정리",
+  };
+  function plain(d, c0, c5, oi5, dLeft) {
+    const r0 = d.rows[0], p = d.program, out = [];
+    if (SAY[c0.name]) out.push(`오늘 외국인은 ${SAY[c0.name]}.`);
+    if (SAY[c5.name]) out.push(c5.name === c0.name ? "최근 5일도 같은 흐름이라 방향이 꾸준해요."
+      : `다만 최근 5일로 보면 ${SAY[c5.name]}.`);
+    if (p && p.date === r0.date) {
+      if (p.nonArb < 0 && Math.abs(p.nonArb) > Math.abs(p.arb)) out.push("프로그램 비차익(여러 종목을 묶어 사고파는 돈)은 팔고 있어서, 지수 전체를 끌어올리는 힘은 약해요.");
+      else if (p.nonArb > 0) out.push("프로그램 비차익(여러 종목을 묶어 사는 돈)이 들어와 지수 전체를 받치고 있어요.");
+      if (p.arb > 0 && dLeft != null && dLeft <= 7) out.push(`차익거래로 산 주식은 만기(D-${dLeft}) 무렵 한꺼번에 팔릴 수 있어 그때 흔들릴 수 있어요.`);
+    }
+    if (oi5 != null) out.push(oi5 < 0 ? "미결제약정이 줄고 있어 새로 거는 돈보다 정리하는 돈이 많아요 (만기 앞이면 흔한 일)."
+      : "미결제약정이 늘고 있어 선물에 새로 거는 돈이 들어오고 있어요.");
+    return out.length ? `<div class="mkt-plain"><b>쉽게 말하면</b> ${out.join(" ")}
+      <span class="dim">조합별 과거 결과는 [검증] → 시장 수급에서 볼 수 있어요.</span></div>` : "";
+  }
+
   function html(d) {
     const rows = d.rows;
     if (!rows.length) return `<div class="btc">시장 수급: 자료 없음</div>`;
@@ -78,6 +101,7 @@ const MktFlow = (() => {
         — 현물 <span class="${cls(r0.spotForeign)}">${sgn(r0.spotForeign)}억</span>,
         선물 <span class="${cls(r0.futForeign)}">${r0.futForeign == null ? "-" : sgn(r0.futForeign) + "계약"}</span>${futEok != null ? ` (≈ ${sgn(futEok)}억)` : ""}
         ${c0.note ? `<span class="dim">· ${c0.note}</span>` : ""}</div>
+      ${plain(d, c0, c5, oi5, dLeft)}
       ${hint(r0, p) ? `<div class="mkt-hint">${hint(r0, p)}</div>` : ""}
       <div>최근 5일 합: 현물 <span class="${cls(s5)}">${sgn(s5)}억</span>, 선물 <span class="${cls(f5)}">${sgn(f5)}계약</span> → ${c5.name}
         · 미결제약정 전일 대비 ${oi1 == null ? "-" : sgn(oi1)}, 5일 ${oi5 == null ? "-" : sgn(oi5)}</div>
