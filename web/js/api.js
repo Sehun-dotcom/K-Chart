@@ -569,28 +569,34 @@ const Api = (() => {
   }
 
 
-  // 시장 수급 검증용 과거 자료 (날짜순, 오래된 것 먼저). 다음은 지금 상장된 월물만 남아 있어
-  // 선물 투자자별 값(계약)은 약 2.5년치. 현물(억원)·코스피 시가/종가·베이시스는 그 기간에 맞춰 받는다.
-  async function getMarketFlowHistory(onStep) {
+  // 시장 수급 검증용 과거 자료 (날짜순, 오래된 것 먼저). onStep(글, 한 것, 전체)
+  //  - 짧게(기본): 선물 투자자별 = 다음 (계약). 지금 상장된 월물만 남아 있어 약 2.5년
+  //  - 길게(long): 선물 투자자별 = 네이버 (억원) 2015년부터. 하루 1번 요청이라 처음엔 몇 분 → 기기에 저장(krFutFlow), 다음부터는 새 날만
+  //  현물(다음, 억원)·코스피 시가/종가(네이버)·베이시스(네이버, 있는 기간만)는 같은 기간으로 받는다.
+  async function getMarketFlowHistory(onStep, { long = false, isCancelled } = {}) {
     const num = (v) => typeof v === "number" ? v : Number(String(v ?? "").replace(/[,+]/g, "")) || 0;
     const day10 = (s) => String(s).slice(0, 10);
-    const masters = (await get("kr/daum", { kind: "masters" })).data ?? [];
+    const today = kstNow().toISOString().slice(0, 10);
     const fut = new Map();
-    for (const m of masters) {
-      for (let p = 1; p <= 30; p++) {
-        const j = await get("kr/daum", { kind: "futdays", code: m.symbolCode, size: "100", page: String(p) });
-        onStep?.(`선물 ${m.name} ${p}쪽`);
-        for (const r of j.data ?? []) {
-          const d = day10(r.date);
-          if (!fut.has(d)) fut.set(d, { futForeign: r.foreignSettlement, futInst: r.institutionSettlement });
+    let from;
+    if (!long) {
+      const masters = (await get("kr/daum", { kind: "masters" })).data ?? [];
+      for (const m of masters) {
+        for (let p = 1; p <= 30; p++) {
+          const j = await get("kr/daum", { kind: "futdays", code: m.symbolCode, size: "100", page: String(p) });
+          onStep?.(`선물 ${m.name} ${p}쪽`);
+          for (const r of j.data ?? []) {
+            const d = day10(r.date);
+            if (!fut.has(d)) fut.set(d, { futForeign: r.foreignSettlement, futInst: r.institutionSettlement });
+          }
+          if (p >= (j.totalPages ?? 1)) break;
         }
-        if (p >= (j.totalPages ?? 1)) break;
       }
-    }
-    const from = [...fut.keys()].sort()[0];
-    if (!from) throw new Error("선물 투자자별 자료 없음");
+      from = [...fut.keys()].sort()[0];
+      if (!from) throw new Error("선물 투자자별 자료 없음");
+    } else from = "2015-01-02";
     const spot = new Map();
-    for (let p = 1; p <= 30; p++) {
+    for (let p = 1; p <= 60; p++) {
       const j = await get("kr/daum", { kind: "kospidays", size: "100", page: String(p) });
       onStep?.(`현물 ${p}쪽`);
       const rows = j.data ?? [];
@@ -599,7 +605,7 @@ const Api = (() => {
     }
     const prices = async (code) => {
       const m = new Map();
-      for (let p = 1; p <= 30; p++) {
+      for (let p = 1; p <= 80; p++) {
         const rows = await get("kr/idx", { code, kind: "price", size: "60", page: String(p) });
         onStep?.(`${code} 종가 ${p}쪽`);
         for (const r of rows) m.set(r.localTradedAt, num(r.closePrice));
@@ -610,7 +616,23 @@ const Api = (() => {
     const fp = await prices("FUT"), kp = await prices("KPI200");
     const days = Math.ceil((Date.now() - Date.parse(from)) / 86400000) + 10;
     const idx = await getKrIndex("KOSPI", Math.ceil(days * 0.75));
-    const today = kstNow().toISOString().slice(0, 10);
+    const dates = idx.map((b) => new Date(b.time * 1000).toISOString().slice(0, 10)).filter((d) => d >= from);
+    if (long) {
+      // 네이버 하루씩 (오늘은 잠정이라 저장 안 함). 50일마다 저장해서 중간에 멈춰도 받은 만큼은 남는다
+      const cache = JSON.parse(localStorage.getItem("krFutFlow") ?? "{}");
+      const need = dates.filter((d) => d < today && !cache[d]);
+      const save = () => { try { localStorage.setItem("krFutFlow", JSON.stringify(cache)); } catch { /* 저장 공간 부족: 이번만 쓴다 */ } };
+      for (let i = 0; i < need.length; i++) {
+        if (isCancelled?.()) { save(); return null; }
+        const d = need[i];
+        const j = await get("kr/idx", { code: "FUT", kind: "trend", bizdate: d.replace(/-/g, "") });
+        cache[d] = [num(j.foreignValue), num(j.institutionalValue)];
+        onStep?.(`선물 수급 ${d} (네이버, 처음 한 번만)`, i + 1, need.length);
+        if (i % 50 === 49) save();
+      }
+      save();
+      for (const d of dates) if (cache[d]) fut.set(d, { futForeign: cache[d][0], futInst: cache[d][1] });
+    }
     return idx.map((b) => {
       const d = new Date(b.time * 1000).toISOString().slice(0, 10);
       const f = fut.get(d), s = spot.get(d), fc = fp.get(d), kc = kp.get(d);

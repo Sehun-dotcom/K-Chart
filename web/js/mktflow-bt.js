@@ -4,6 +4,7 @@
 const MktFlowBt = (() => {
   const MIN_HALF = 10; // 한 구간 신호가 이보다 적으면 '표본 적음'
   let data = null, result = null;
+  let long = store.get("mktBtLong", false); // 기간: false = 약 2.5년 (다음, 계약) / true = 2015년부터 (네이버, 억원)
 
   const NAMES = ["현선 동반 매수", "현물 매수 · 선물 매도", "현물 매도 · 선물 매수", "현선 동반 매도"];
 
@@ -39,7 +40,7 @@ const MktFlowBt = (() => {
       { name: "　└ 베이시스 + (선물이 비쌈)", sub: true, ...st(hedge.filter((x) => x.basis != null && x.basis > 0)) },
       { name: "　└ 베이시스 0 이하", sub: true, ...st(hedge.filter((x) => x.basis != null && x.basis <= 0)) },
     ]);
-    return { at: new Date(), from: sig[0]?.date, to: sig.at(-1)?.date, mid, base, daily, five: group("c5"), recent: sig.slice(-12).reverse() };
+    return { long, at: new Date(), from: sig[0]?.date, to: sig.at(-1)?.date, mid, base, daily, five: group("c5"), recent: sig.slice(-12).reverse() };
   }
 
   function verdict(row, base) {
@@ -70,15 +71,24 @@ const MktFlowBt = (() => {
       ${tr({ name: "전체 (모든 날)", ...base }, true)}${rows.map((r) => tr(r, false)).join("")}</tbody></table>`;
   }
 
+  function picker() {
+    const saved = Object.keys(JSON.parse(localStorage.getItem("krFutFlow") ?? "{}")).length;
+    return `<div class="bt-units">기간: <label><input type="radio" name="mkt-long" data-mktlong="0" ${long ? "" : "checked"}> 약 2.5년
+      <small class="dim">(다음, 선물 계약, 약 5초)</small></label>
+      <label><input type="radio" name="mkt-long" data-mktlong="1" ${long ? "checked" : ""}> 2015년부터
+      <small class="dim">(네이버, 선물 억원. 하루씩 받아 처음엔 몇 분, 이후 기기에 저장${saved ? ` · 저장된 날 ${saved}일` : ""})</small></label></div>`;
+  }
+
   function render() {
-    if (!result) return `<p class="dim">'검색 시작'을 누르면 코스피200 선물 투자자별 순매수(다음, 약 2.5년)와 코스피 현물 외국인 순매수·
-      지수 시가/종가·베이시스를 받아, 외국인 현물·선물 조합이 나온 날 뒤 코스피를 계산합니다 (약 20~40초).</p>`;
-    const r = result;
-    return `<p class="dim">받은 시각 ${r.at.toLocaleTimeString("ko-KR")} · ${md(r.from)} ~ ${md(r.to)} · 신호 날 ${r.base.n}일
+    if (!result || result.long !== long) return picker() + `<p class="dim">'검색 시작'을 누르면 코스피200 선물 투자자별 순매수와 코스피 현물 외국인 순매수·
+      지수 시가/종가·베이시스를 받아, 외국인 현물·선물 조합이 나온 날 뒤 코스피를 계산합니다.
+      ${long ? "2015년부터는 선물 수급을 하루씩 받아 처음 한 번은 몇 분 걸립니다 (중간에 멈춰도 받은 날은 저장)." : ""}</p>`;
+    const r = result, fu = r.long ? "억원" : "계약";
+    return picker() + `<p class="dim">받은 시각 ${r.at.toLocaleTimeString("ko-KR")} · ${md(r.from)} ~ ${md(r.to)} · 신호 날 ${r.base.n}일
         · 앞/뒤 절반 기준 ${md(r.mid)}</p>
       ${table("그날 외국인 현물·선물 조합", r.daily, r.base)}
       ${table("최근 5일 합 조합", r.five, r.base)}
-      <details><summary>최근 12일 보기</summary><table class="reco-table"><thead><tr><th>날</th><th>현물 억원</th><th>선물 계약</th>
+      <details><summary>최근 12일 보기</summary><table class="reco-table"><thead><tr><th>날</th><th>현물 억원</th><th>선물 ${fu}</th>
         <th>그날 조합</th><th>베이시스</th><th>진입 (다음 날 시가)</th><th>1일 뒤</th><th>5일 뒤</th></tr></thead><tbody>
         ${r.recent.map((x) => `<tr class="nohover"><td class="num">${md(x.date)}</td><td class="num">${sgn(x.spotForeign)}</td>
           <td class="num">${sgn(x.futForeign)}</td><td>${x.c1}</td><td class="num">${x.basis == null ? "-" : x.basis.toFixed(2)}</td>
@@ -91,14 +101,26 @@ const MktFlowBt = (() => {
         과거 결과는 앞으로를 보장하지 않습니다.</p>`;
   }
 
+  // onProgress(한 것, 전체, { name }) — 추천 탭 진행 표시와 같은 모양
   async function run(onProgress, isCancelled) {
     let step = 0;
-    const rows = await Api.getMarketFlowHistory((note) => { step++; onProgress?.(note, step); });
-    if (isCancelled?.()) return null;
+    const rows = await Api.getMarketFlowHistory((note, done, total) => {
+      step++;
+      onProgress?.(done != null ? done - 1 : step - 1, total ?? (long ? "?" : "약 40"), { name: note });
+    }, { long, isCancelled });
+    if (!rows || isCancelled?.()) return null;
     data = rows;
     result = evaluate(rows);
     return result;
   }
+
+  $("reco-result").addEventListener("change", (e) => {
+    const v = e.target.dataset?.mktlong;
+    if (v == null) return;
+    long = v === "1";
+    store.set("mktBtLong", long);
+    Backtest.render(reco.cfg);
+  });
 
   return { run, render, evaluate, get result() { return result; }, get data() { return data; } };
 })();

@@ -342,7 +342,7 @@ const Backtest = (() => {
 
   // '검색 시작': 봉을 새로 받고 계산
   async function run(cfg, markets, onProgress, isCancelled) {
-    if (asset === "mkt") return MktFlowBt.run((note, step) => onProgress(step - 1, "약 40", { name: note }), isCancelled);
+    if (asset === "mkt") return MktFlowBt.run(onProgress, isCancelled);
     const d = asset === "stock" ? await loadStocks(cfg, onProgress, isCancelled) : await load(cfg, markets, onProgress, isCancelled);
     if (!d) return null;
     data = d;
