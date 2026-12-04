@@ -304,6 +304,43 @@ const Ind = (() => {
   //  - 플래그는 시작 전 poleBars개 봉 안에 패턴 높이의 1.5배 이상 급하게 움직인 깃대가 있어야 한다.
   //  - 마지막 봉은 진행 중으로 보고, 돌파 여부는 마감된 봉 종가로만 판단한다.
   // 반환: { type: null, reason, upper, lower } 또는 { type, name, bias, dir, ... 가격들 }
+  // 검증용 후보 매수 규칙 (유명한 공개 기법). 차트 화살표(signals)와 따로 두고 [검증]에서만 비교한다. 마감 봉만.
+  //  - vwmaPull (불장단타왕식): MA50 > MA200, MA50 상승(5봉 전 대비), 직전 3봉 종가가 VWMA100 위 →
+  //    이번 봉 저가가 VWMA100에 닿고(0.3% 안) 종가는 VWMA100 위 (눌림 지지)
+  //  - rsi2 (래리 코너스): 종가 > SMA200, RSI(2) < 10 (상승 추세 속 짧은 과매도)
+  //  - donchian (터틀): 종가가 직전 20봉 최고가 위로 처음 마감
+  function candidateSignals(bars, { cooldown = 10, touch = 0.003 } = {}) {
+    const closes = bars.map((b) => b.close), vols = bars.map((b) => b.volume);
+    const ma50 = sma(closes, 50), ma200 = sma(closes, 200), vw = vwma(closes, vols, 100), r2 = rsi(closes, 2);
+    const raw = [];
+    for (let i = 21; i <= bars.length - 2; i++) {
+      const b = bars[i], c = b.close;
+      if (ma50[i] != null && ma200[i] != null && ma50[i - 5] != null && vw[i] != null && vw[i - 3] != null
+        && ma50[i] > ma200[i] && ma50[i] > ma50[i - 5]
+        && [1, 2, 3].every((k) => closes[i - k] > vw[i - k])
+        && b.low <= vw[i] * (1 + touch) && c > vw[i]) {
+        raw.push({ i, side: "buy", kind: "vwmaPull", name: "VWMA 눌림", price: c,
+          reason: `MA50 > MA200, VWMA100(${vw[i].toFixed(2)})에 닿고 위에서 마감` });
+      }
+      if (ma200[i] != null && r2[i] != null && c > ma200[i] && r2[i] < 10) {
+        raw.push({ i, side: "buy", kind: "rsi2", name: "RSI(2) 눌림", price: c,
+          reason: `종가 > SMA200, RSI(2) ${r2[i].toFixed(1)}` });
+      }
+      let hi = -Infinity, hiPrev = -Infinity;
+      for (let k = i - 20; k < i; k++) hi = Math.max(hi, bars[k].high);
+      for (let k = i - 21; k < i - 1; k++) hiPrev = Math.max(hiPrev, bars[k].high);
+      if (c > hi && !(closes[i - 1] > hiPrev)) {
+        raw.push({ i, side: "buy", kind: "donchian", name: "20봉 돌파", price: c, reason: `종가 > 직전 20봉 최고가 ${hi}` });
+      }
+    }
+    const lastAt = {};
+    return raw.filter((s) => {
+      if (lastAt[s.kind] != null && s.i - lastAt[s.kind] < cooldown) return false;
+      lastAt[s.kind] = s.i;
+      return true;
+    });
+  }
+
   function classifyPattern(bars, upper, lower, { poleBars = 30, flat = 0.25, conv = 0.8 } = {}) {
     const none = (reason) => ({ type: null, reason, upper, lower });
     const cur = bars.length - 1, lastClosed = cur - 1;
@@ -551,6 +588,6 @@ const Ind = (() => {
     return { type: null, reason: `규칙에 맞는 후보 없음 (가장 최근 후보: ${first.reason})` };
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, atr, breakout, lineAt, classifyPattern, chartPattern,
+  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, candidateSignals, atr, breakout, lineAt, classifyPattern, chartPattern,
     abcFrom, abc, altSwings, ELLIOTT_LABELS, elliottFrom, elliott };
 })();

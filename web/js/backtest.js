@@ -30,6 +30,10 @@ const Backtest = (() => {
   const KINDS = [
     { kind: "trend", side: "buy", name: "▲ 추세 진입" },
     { kind: "oversold", side: "buy", name: "▲ 과매도 반등" },
+    // 후보 규칙 (유명한 공개 기법, 검증에서만): Ind.candidateSignals
+    { kind: "vwmaPull", side: "buy", name: "▲ VWMA 눌림 (불장단타왕식)", cand: true },
+    { kind: "rsi2", side: "buy", name: "▲ RSI(2) 눌림 (코너스)", cand: true },
+    { kind: "donchian", side: "buy", name: "▲ 20봉 돌파 (터틀)", cand: true },
     { kind: "trendOut", side: "sell", name: "▼ 추세 이탈" },
     { kind: "overheat", side: "sell", name: "▼ 과열 꺾임" },
   ];
@@ -186,7 +190,7 @@ const Backtest = (() => {
         const btcBars = d.asset === "coin" ? d.btc[u] ?? [] : coin.bench ?? [];
         const btcIdx = new Map(btcBars.map((b, i) => [b.time, i]));
         const vols = bars.map((b) => b.volume);
-        for (const s of Ind.signals(bars)) {
+        for (const s of [...Ind.signals(bars), ...Ind.candidateSignals(bars)]) {
           const e = s.i + 1;
           if (e + h1 - 1 > lastClosed) continue; // 4시간 결과도 아직 안 나온 신호
           const endSec = bars[s.i].time + len;  // 신호 봉이 마감된 시각
