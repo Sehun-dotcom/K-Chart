@@ -6,13 +6,17 @@ const UNIT_NAMES = { "15m": "15분", "1h": "1시간", "4h": "4시간", "1d": "�
 const CANDLE_COUNT = 800; // MA400이 화면 범위를 충분히 덮도록
 
 // 가격 칸에 그릴 수 있는 선. 얇고 흐리게 그린다.
+// for: 코인(coin) / 주식(stock, 국내식 5·20·60·120일선) / 둘 다(both). 토글 목록도 이것을 따른다.
 const LINES = [
-  { id: "ma50",    label: "MA50",    color: "rgba(239, 108, 0, 0.85)",  calc: (c) => Ind.sma(c, 50) },
-  { id: "ma60",    label: "MA60",    color: "rgba(190, 150, 0, 0.9)",  calc: (c) => Ind.sma(c, 60) },
-  { id: "ma200",   label: "SMA200",  color: "rgba(46, 158, 68, 0.85)",  calc: (c) => Ind.sma(c, 200) },
-  { id: "ma240",   label: "MA240",   color: "rgba(0, 140, 160, 0.85)",  calc: (c) => Ind.sma(c, 240) },
-  { id: "ma400",   label: "MA400",   color: "rgba(194, 24, 91, 0.8)",  calc: (c) => Ind.sma(c, 400) },
-  { id: "vwma100", label: "VWMA100", color: "rgba(70, 70, 80, 0.75)",  calc: (c, v) => Ind.vwma(c, v, 100) },
+  { id: "ma5",     label: "MA5",     for: "stock", color: "rgba(200, 60, 160, 0.85)", calc: (c) => Ind.sma(c, 5) },
+  { id: "ma20",    label: "MA20",    for: "stock", color: "rgba(239, 108, 0, 0.85)",  calc: (c) => Ind.sma(c, 20) },
+  { id: "ma50",    label: "MA50",    for: "coin",  color: "rgba(239, 108, 0, 0.85)",  calc: (c) => Ind.sma(c, 50) },
+  { id: "ma60",    label: "MA60",    for: "both",  color: "rgba(190, 150, 0, 0.9)",   calc: (c) => Ind.sma(c, 60) },
+  { id: "ma120",   label: "MA120",   for: "stock", color: "rgba(46, 158, 68, 0.85)",  calc: (c) => Ind.sma(c, 120) },
+  { id: "ma200",   label: "SMA200",  for: "coin",  color: "rgba(46, 158, 68, 0.85)",  calc: (c) => Ind.sma(c, 200) },
+  { id: "ma240",   label: "MA240",   for: "coin",  color: "rgba(0, 140, 160, 0.85)",  calc: (c) => Ind.sma(c, 240) },
+  { id: "ma400",   label: "MA400",   for: "coin",  color: "rgba(194, 24, 91, 0.8)",   calc: (c) => Ind.sma(c, 400) },
+  { id: "vwma100", label: "VWMA100", for: "both",  color: "rgba(70, 70, 80, 0.75)",   calc: (c, v) => Ind.vwma(c, v, 100) },
 ];
 
 // 버튼 하나로 전환. unit이 null이면 현재 봉을 유지한다.
@@ -21,6 +25,13 @@ const PRESETS = [
   { id: "scalp", name: "단타",     unit: "15m", lines: ["ma50", "vwma100"] },
   { id: "long",  name: "장기",     unit: "1d",  lines: ["ma60", "ma240", "ma400"] }, // 이 프리셋만 선 3개
   { id: "clean", name: "깨끗하게", unit: null,  lines: [] },
+];
+// 주식 프리셋 (일봉, 국내식 이동평균). 선은 최대 2개 (화면 규칙 1).
+const STOCK_PRESETS = [
+  { id: "basic", name: "기본",     unit: null, lines: ["ma20", "ma60"] },
+  { id: "scalp", name: "단타",     unit: null, lines: ["ma5", "ma20"] },
+  { id: "long",  name: "장기",     unit: null, lines: ["ma60", "ma120"] },
+  { id: "clean", name: "깨끗하게", unit: null, lines: [] },
 ];
 const CHART_POLL_MS = 3000;  // 차트 마지막 봉 갱신 주기
 const LIST_POLL_MS = 10000;  // 코인 목록 현재가 갱신 주기
@@ -60,6 +71,13 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const isStock = (m = state.market) => Api.isStock(m);
+// 코인과 주식은 선 설정을 따로 저장한다 (주식 처음 = '기본' MA20·MA60)
+const presetsNow = () => (isStock() ? STOCK_PRESETS : PRESETS);
+const linesKey = () => (isStock() ? "linesStock" : "lines");
+const linesFor = (d) => d.for === "both" || d.for === (isStock() ? "stock" : "coin");
+function syncLines() {
+  state.lines = new Set(store.get(linesKey(), presetsNow()[0].lines).filter((id) => LINES.some((d) => d.id === id && linesFor(d))));
+}
 // 코인·주식 공통: 이름 등 정보
 function marketInfo(m) {
   if (!isStock(m)) return state.markets.find((x) => x.market === m);
@@ -333,6 +351,7 @@ async function pollChart() {
 }
 
 function updateHeader() {
+  syncLines(); // 코인 ↔ 주식을 오가면 그쪽 선 설정으로
   const m = marketInfo(state.market);
   $("name").textContent = m ? m.korean_name : state.market;
   $("market").textContent = isStock() ? `${state.market.slice(4)}${m?.kr ? ` · ${m.kr === "KOSDAQ" ? "코스닥" : "코스피"}` : ""}` : state.market;
@@ -350,9 +369,9 @@ function presetMatches(p) {
 }
 
 function renderControls() {
-  $("presets").innerHTML = PRESETS.map((p) =>
+  $("presets").innerHTML = presetsNow().map((p) =>
     `<button data-preset="${p.id}" class="${presetMatches(p) ? "on" : ""}">${p.name}</button>`).join("");
-  $("toggles").innerHTML = LINES.map((d) => `<label>
+  $("toggles").innerHTML = LINES.filter(linesFor).map((d) => `<label>
       <input type="checkbox" data-line="${d.id}" ${state.lines.has(d.id) ? "checked" : ""}>
       <i style="background:${d.color}"></i>${d.label}
     </label>`).join("");
@@ -362,11 +381,11 @@ function renderControls() {
 
 function setLines(ids) {
   state.lines = new Set(ids);
-  store.set("lines", [...state.lines]);
+  store.set(linesKey(), [...state.lines]);
 }
 
 $("presets").addEventListener("click", (e) => {
-  const p = PRESETS.find((x) => x.id === e.target.closest("button")?.dataset.preset);
+  const p = presetsNow().find((x) => x.id === e.target.closest("button")?.dataset.preset);
   if (!p) return;
   setLines(p.lines);
   if (p.unit && p.unit !== state.unit && !isStock()) {
