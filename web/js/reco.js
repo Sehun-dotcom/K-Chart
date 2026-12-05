@@ -27,6 +27,11 @@ const RECO_FIELDS = [
 const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...Backtest.DEFAULTS };
 
 const MODE_DESC = {
+  brief: "아침 브리핑: 어젯밤 미국 증시(S&P500·나스닥·필라델피아 반도체·VIX), 금리·달러(미국 10년물·달러지수·달러/원), "
+    + "원자재(유가·금·구리), 한국 관련(EWY·비트코인)의 전일 대비·5일 변화. 맨 위 풀이는 정해 둔 기준을 넘은 것만 씁니다.",
+  watch: "관심 점검: 즐겨찾기(★)한 코인·주식을 이 앱의 기준으로 한 번에 봅니다. "
+    + "추세 정렬 = 코인 1시간·4시간봉 종가 > MA50·MA50 상승·종가 > VWMA100 (주식은 일봉·주봉 MA20 기준), "
+    + "RSI(14), 최근 매수/매도 후보, 20봉 돌파와 강도. 두 시간대 모두 정렬 → 하나만 → 이탈 순서. 마감된 봉 기준.",
   rising: "마감된 15분·1시간·4시간봉이 모두 종가 > MA50, MA50 상승 중, 종가 > VWMA100인 코인. "
     + "거래대금이 적거나, RSI 과열이거나, MA50에서 너무 벌어진 코인은 뺍니다. 점수 = 가점 개수.",
   oversold: "마감된 4시간봉 RSI가 정해진 구간(기본 25~30) 안에 있는 코인. RSI가 낮은 순서.",
@@ -57,7 +62,7 @@ const reco = {
 
 // 모드별 마지막 검색 결과를 기기에 저장한다 (새로고침·앱 재시작 뒤에도 그대로 보이게).
 // 검증(bt)은 받은 봉이 커서 저장하지 않는다. 성과 기록은 따로 저장된다.
-const SAVE_MODES = ["rising", "oversold", "pattern", "theme", "krflow", "strise"];
+const SAVE_MODES = ["brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
 for (const m of SAVE_MODES) {
   const r = store.get(`recoLast_${m}`, null);
   if (!r) continue;
@@ -108,7 +113,7 @@ function renderReco() {
     return;
   }
 
-  $("reco-btc").innerHTML = mkt + (r.mode === "theme" ? "" : r.mode === "krflow"
+  $("reco-btc").innerHTML = mkt + (r.mode === "theme" || r.mode === "watch" || r.mode === "brief" ? "" : r.mode === "krflow"
     ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
         · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
     : `<div class="btc ${r.btc.warn ? "warn" : ""}">
@@ -118,6 +123,8 @@ function renderReco() {
   const head = `<p class="dim">기준 ${fmtTime(r.finishedAt)} (시작 ${fmtTime(r.startedAt)}) · 조회 ${r.checked}개
     ${ex ? ` · 제외: ${ex}` : ""}${r.saved ? ` · <b>저장된 결과</b> (새로 보려면 '검색 시작')` : ""}</p>`;
 
+  if (r.mode === "watch") { $("reco-result").innerHTML = head + watchTable(r.results); return; }
+  if (r.mode === "brief") { $("reco-result").innerHTML = head + Brief.render(r); return; }
   if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen, () => { if (reco.view === "reco" && reco.mode === "theme") renderReco(); }); return; }
   if (r.mode === "krflow") {
     $("reco-result").innerHTML = head + sectorTable(r) + (r.results.length ? krTable(r.results)
@@ -239,6 +246,39 @@ function krTable(results) {
       모두 '후보'이며 매수/매도 신호가 아닙니다. 줄을 누르면 최근 10일 수급을 펼치고, [차트]를 누르면 그 종목 차트로 갑니다.</p>`;
 }
 
+// 관심 점검 표. 줄을 누르면 그 종목 차트로 (코인 1시간봉, 주식 일봉)
+function watchTable(results) {
+  if (!results.length) return `<p class="none">점검 결과 없음</p>`;
+  const unitCell = ([name, u]) => (!u ? `<td class="dim">${name} 봉 부족</td>`
+    : `<td><b class="${u.ok ? "up" : "dim"}">${u.ok ? "✓" : "✗"} ${name}</b>
+        <small>${u.above ? "MA 위" : "MA 아래"} ${fmtPct(u.gap)} · MA ${u.up ? "상승" : "하락"} · VWMA ${u.overVw ? "위" : "아래"}</small></td>`);
+  const rows = results.map((c) => {
+    const rsiTag = c.rsi == null ? "-" : c.rsi >= 70 ? `<b class="up">${c.rsi.toFixed(0)} 과열</b>`
+      : c.rsi <= 30 ? `<b class="down">${c.rsi.toFixed(0)} 과매도</b>` : c.rsi.toFixed(0);
+    const sig = c.sig ? `<span style="color:${c.sig.side === "buy" ? "#0e7c86" : "#b07800"}">${c.sig.side === "buy" ? "▲" : "▼"} ${esc(c.sig.name)}</span>
+        <small>${c.sig.ago}봉 전 · 그때 ${fmtPrice(c.sig.price)} → ${fmtPct(c.price / c.sig.price - 1)}</small>` : `<span class="dim">없음</span>`;
+    const b = c.brk;
+    const brk = b?.dir ? `<span class="${b.dir === "up" ? "up" : "down"}">${b.dir === "up" ? "▲ 돌파" : "▼ 이탈"}</span>
+        <small>${b.ago}봉 전 · ${b.score >= 3 ? "강" : b.score === 2 ? "중" : "약"} ${b.score}/4</small>`
+      : `<span class="dim">없음</span>${b?.toHi != null ? `<small>고가까지 ${fmtPct(b.toHi)}</small>` : ""}`;
+    return `<tr data-market="${c.market}" data-unit="${c.unit}"${c.stock ? ` data-kr-name="${esc(c.name)}"` : ""}>
+      <td><b>${esc(c.name)}</b><small>${c.stock ? c.market.slice(4) + " · 주식" : c.market.slice(4)}</small>
+        ${(() => { const memo = Alarm.getMemo(c.market).split("\n")[0].trim(); return memo ? `<small class="memo">✎ ${esc(memo.slice(0, 30))}${memo.length > 30 ? "…" : ""}</small>` : ""; })()}</td>
+      <td class="num">${c.price == null ? "-" : fmtPrice(c.price)}</td>
+      <td class="score">${c.status}</td>
+      ${c.units.map(unitCell).join("")}
+      <td class="num">${rsiTag}</td>
+      <td>${sig}</td>
+      <td>${brk}</td></tr>`;
+  }).join("");
+  return `<table class="reco-table watch-table">
+    <thead><tr><th>종목</th><th>현재가</th><th>상태</th><th colspan="2">추세 정렬 (코인 1시간·4시간 / 주식 일·주)</th>
+      <th>RSI</th><th>최근 매수/매도 후보</th><th>20봉 돌파</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="dim">코인은 1시간봉, 주식은 일봉 기준으로 RSI·후보·돌파를 봅니다. 모두 참고용 '후보'이며 매수/매도 권유가 아닙니다.
+      줄을 누르면 그 종목 차트로 이동합니다.</p>`;
+}
+
 // ---------- 성과 기록 ----------
 const MODE_NAME = { rising: "상승 정렬", oversold: "과매도 반등",
   "sig:trend": "▲ 추세 진입", "sig:oversold": "▲ 과매도 반등", "sig:combo": "★ 돌파 정렬", "sig:trendOut": "▼ 추세 이탈", "sig:overheat": "▼ 과열 꺾임" };
@@ -352,7 +392,8 @@ $("reco-form").addEventListener("click", (e) => {
 $("reco-run").addEventListener("click", async () => {
   if (reco.running) { reco.running = null; $("reco-progress").textContent = "중지됨"; renderReco(); return; }
   const mode = reco.mode;
-  if (!["krflow", "strise", "theme"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
+  if (!["krflow", "strise", "theme", "watch", "brief"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
+  if (mode === "watch" && !state.favs.size) { $("reco-progress").textContent = "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요"; return; }
 
   const token = {};
   reco.running = token;
@@ -363,7 +404,11 @@ $("reco-run").addEventListener("click", async () => {
       $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
     };
     const cancelled = () => reco.running !== token;
-    const result = mode === "theme"
+    const result = mode === "brief"
+      ? await Brief.run(progress, cancelled)
+      : mode === "watch"
+      ? await Watch.run([...state.favs], (m) => marketInfo(m)?.korean_name ?? m, progress, cancelled)
+      : mode === "theme"
       ? await Themes.run({ ...reco.cfg }, progress, cancelled)
       : mode === "strise"
       ? await Scan.runStock({ ...reco.cfg }, progress, cancelled)

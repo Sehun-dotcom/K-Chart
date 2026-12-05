@@ -226,6 +226,7 @@ function renderZones() {
   renderSignals();
   renderSummary(); // 봉이 바뀔 때마다 여기를 지나므로 요약도 함께 고친다
   if (typeof Tools !== "undefined") Tools.refresh(); // 분석 도구 (tools.js)
+  if (typeof Alarm !== "undefined") Alarm.onChart(); // 가격 알람 점선·패널 (alarm.js)
 }
 
 // RSI 눈금이 0~100에서 벗어나지 않도록 위아래 여백을 줄인다

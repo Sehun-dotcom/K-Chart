@@ -399,6 +399,22 @@ const Api = (() => {
 
   // 코스피·코스닥 지수 일봉 count개 (종목 일봉과 같은 모양, 오래된 것 -> 최신)
   // 미국 ETF 일봉 (야후): [{ time = 그 날짜 00:00 UTC 초, date "2026-12-03", close }], 마감된 날만
+  // 아침 브리핑용: 지수·금리·환율·원자재 일봉 종가 (진행 중인 날 포함, 비어 있는 값은 뺌) + 지금 값.
+  // 24시간 거래(환율·선물·비트코인)는 마지막 봉이 진행 중이다. 반환 { closes: [{ date, close }], price, time(ms) }
+  async function getYahooDaily(symbol, range = "3mo") {
+    const j = await get("us/chart", { symbol, range });
+    const r = j?.chart?.result?.[0];
+    if (!r?.timestamp) throw new Error(`시세 없음: ${symbol}`);
+    const off = r.meta?.gmtoffset ?? 0, q = r.indicators.quote[0].close;
+    const closes = [];
+    r.timestamp.forEach((ts, i) => {
+      if (q[i] == null) return;
+      closes.push({ date: new Date((ts + off) * 1000).toISOString().slice(0, 10), close: q[i] });
+    });
+    return { closes, price: r.meta?.regularMarketPrice ?? closes.at(-1)?.close,
+      time: (r.meta?.regularMarketTime ?? 0) * 1000 };
+  }
+
   async function getUsDaily(symbol, range = "1y") {
     const j = await get("us/chart", { symbol, range });
     const r = j?.chart?.result?.[0];
@@ -704,5 +720,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

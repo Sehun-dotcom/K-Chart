@@ -78,6 +78,43 @@ body.panel-closed #panel { display: none; }
 #sig-text > div { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
 #sig-text small { display: block; color: var(--text-dim); }
 #sig-text .note { margin-top: 4px; font-size: 11px; }
+/* 아침 브리핑 */
+.brief-box { padding: 10px 12px; border-radius: 6px; background: var(--bg-soft); margin: 4px 0 8px; font-size: 13px; }
+.brief-notes { margin: 6px 0 0; padding-left: 18px; line-height: 1.7; }
+.brief-notes small { color: var(--text-dim); }
+.brief-table { max-width: 640px; }
+.brief-table td:first-child { width: 45%; }
+
+/* 가격 알람 · 메모 */
+#alarm-box { font-size: 12px; }
+.alarm-add { display: flex; gap: 4px; }
+.alarm-add input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 4px; font: inherit; }
+.alarm-add button, .alarm-quick button, .alarm-row button { background: var(--bg); border: 1px solid var(--line-strong);
+  border-radius: 4px; padding: 3px 8px; font-size: 11px; color: var(--text-dim); }
+.alarm-add button { color: var(--text); font-weight: 600; }
+.alarm-quick { display: flex; gap: 3px; margin: 4px 0; flex-wrap: wrap; }
+.alarm-quick button { padding: 2px 6px; }
+#alarm-box .note { display: block; color: var(--text-dim); font-size: 11px; margin: 2px 0 6px; }
+.alarm-row { display: flex; align-items: center; gap: 4px; padding: 5px 0; border-top: 1px solid var(--bg-soft); }
+.alarm-row > span { flex: 1; }
+.alarm-row small { display: block; color: var(--text-dim); font-size: 11px; }
+.alarm-row.fired > span { color: var(--text-dim); }
+.alarm-others { margin-top: 6px; }
+.alarm-others summary { cursor: pointer; color: var(--text-dim); font-size: 11px; }
+.memo-label { display: block; margin-top: 10px; font-weight: 600; }
+.memo-label small { color: var(--text-dim); font-weight: 400; }
+#memo-text { width: 100%; margin-top: 4px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 4px;
+  font: inherit; font-size: 12px; resize: vertical; }
+#alarm-toasts { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; }
+.alarm-toast { background: var(--text); color: #fff; border-radius: 8px; padding: 10px 34px 10px 12px; min-width: 240px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2); position: relative; font-size: 13px; }
+.alarm-toast b { display: block; margin-bottom: 2px; }
+.alarm-toast button { position: absolute; top: 6px; right: 6px; background: none; border: 0; color: #fff; }
+@media (max-width: 767px) {
+  .alarm-add input, .alarm-add button { min-height: 44px; font-size: 14px; }
+  .alarm-quick button, .alarm-row button { min-height: 40px; min-width: 44px; }
+  #alarm-toasts { left: 12px; right: 12px; bottom: 70px; }
+}
 #brk-text { margin-top: 6px; font-size: 12px; line-height: 1.4; }
 #brk-text .brk-head { font-weight: 700; margin-bottom: 4px; }
 .brk-rows > div { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
