@@ -499,14 +499,7 @@ const Tools = (() => {
           도구 켜면 이동평균선 숨기기</label>`
       + (state.tool === "ruler" ? `<div class="tool-btns"><button id="ruler-clear">지우기</button></div>`
         : state.tool === "rr" ? `<div class="tool-btns"><button id="rr-now" title="진입가 = 지금 가격, 이어서 손절·목표를 누름">현재가에서 시작</button>
-          <button id="rr-clear">지우기</button></div>
-          <div class="rr-acct" title="매수 수량 계산용 (기기에 저장)">
-            <label>계좌 <input id="rr-acct" type="number" min="0" step="10000" placeholder="금액" value="${store.get("rrAccount", "")}"> 원</label>
-            <label>1회 최대 손실 <input id="rr-riskpct" type="number" min="0.1" max="20" step="0.1" value="${store.get("rrRiskPct", 1)}"> %</label>
-            <label>예상 승률 <input id="rr-winpct" type="number" min="1" max="99" step="1" value="${store.get("rrWinPct", 40)}"> %</label>
-            <label>거래 횟수 <input id="rr-trades" type="number" min="10" max="1000" step="10" value="${store.get("rrTrades", 100)}"> 번</label>
-            <button id="rr-sim" title="지금 손익비·1회 손실·승률로 거래를 1만 번 모의로 돌려 본다">모의 계산 (1만 번)</button>
-          </div>`
+          <button id="rr-clear">지우기</button></div>`
         : state.tool ? `<label class="tg">스윙 판정 좌우 <input type="number" id="swing-n" min="2" max="20"
           value="${state.swingN}"> 봉</label>
         <div class="tool-btns">
@@ -725,75 +718,6 @@ const Tools = (() => {
       <div><b>지금</b><small>${nowText}</small></div>${note}`;
   }
 
-  // 매수 수량: 계좌 × 1회 최대 손실 % ÷ 1개(1주)당 손실 (진입~손절 차이 + 왕복 수수료).
-  // 투자 금액이 계좌보다 크면 계좌 한도로 줄인다 (빌리지 않음). 주식은 정수 주로 내림.
-  function sizeText(e, s, t) {
-    const acct = Number(store.get("rrAccount", 0)), riskPct = Number(store.get("rrRiskPct", 1));
-    if (!(acct > 0)) return `<div><b>매수 수량</b><small>위 '계좌' 칸에 금액을 넣으면 1회 최대 손실 ${riskPct}% 기준으로 계산합니다</small></div>`;
-    const stock = isStock();
-    const fee = e * RR_FEE;
-    const perUnit = Math.abs(e - s) + fee;
-    const budget = acct * riskPct / 100;
-    let qty = budget / perUnit, capped = false;
-    if (qty * e > acct) { qty = acct / e; capped = true; }
-    qty = stock ? Math.floor(qty) : Math.floor(qty * 1e8) / 1e8;
-    if (!(qty > 0)) return `<div><b>매수 수량</b> 0 <small>계좌가 1주 가격보다 작습니다</small></div>`;
-    const won = (x) => `${Math.round(x).toLocaleString("ko-KR")}원`;
-    const amount = qty * e, loss = qty * perUnit, gain = qty * (Math.abs(t - e) - fee);
-    const qtyText = stock ? `${qty.toLocaleString("ko-KR")}주` : `${qty.toLocaleString("ko-KR", { maximumSignificantDigits: 6 })}개`;
-    return `<div><b>매수 수량</b> <b style="font-size:15px">${qtyText}</b>
-        <small>투자 금액 ${won(amount)} (계좌의 ${(amount / acct * 100).toFixed(0)}%)</small>
-        <small>손절 시 손실 약 <b class="up">${won(loss)}</b> (계좌의 ${(loss / acct * 100).toFixed(2)}%) · 목표 시 이익 약 <b class="good">${won(gain)}</b></small>
-        ${capped ? `<small class="dim">손절 폭이 좁아 계산된 금액이 계좌보다 커서 계좌 한도로 줄였습니다 (실제 손실은 ${riskPct}%보다 작음)</small>` : ""}
-        <small class="dim">계좌 ${won(acct)} × ${riskPct}% = 손실 한도 ${won(budget)} ÷ 1${stock ? "주" : "개"}당 손실 ${fmtPrice(perUnit)} (수수료 왕복 ${(RR_FEE * 100).toFixed(1)}% 포함)</small></div>`;
-  }
-
-  // ---------- 연속 손실·최대 낙폭 모의 계산 (몬테카를로) ----------
-  // 지금 손익비 R(수수료 반영)과 1회 손실 %, 예상 승률로 거래 N번을 1만 번 돌린다.
-  // 이기면 계좌 × 손실% × R 만큼 늘고, 지면 계좌 × 손실% 만큼 준다 (매번 그때 계좌 기준 = 복리).
-  // 결과는 '이 조건이 맞다면 운에 따라 이 정도 범위'라는 참고값. 예측이 아니다.
-  let simResult = null; // { key, ... }
-  function simulate(R, riskPct, winPct, trades, runs = 10000) {
-    const f = riskPct / 100, p = winPct / 100;
-    const streaks = new Int32Array(runs), dds = new Float64Array(runs), finals = new Float64Array(runs);
-    let halved = 0;
-    for (let k = 0; k < runs; k++) {
-      let eq = 1, peak = 1, dd = 0, run = 0, maxRun = 0, low = 1;
-      for (let i = 0; i < trades; i++) {
-        if (Math.random() < p) { eq *= 1 + f * R; run = 0; }
-        else { eq *= 1 - f; run++; if (run > maxRun) maxRun = run; }
-        if (eq > peak) peak = eq;
-        const d = 1 - eq / peak;
-        if (d > dd) dd = d;
-        if (eq < low) low = eq;
-      }
-      streaks[k] = maxRun; dds[k] = dd; finals[k] = eq;
-      if (low <= 0.5) halved++;
-    }
-    const q = (arr, x) => { const s = Array.from(arr).sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(x * s.length))]; };
-    return { streakMed: q(streaks, 0.5), streak95: q(streaks, 0.95), ddMed: q(dds, 0.5), dd95: q(dds, 0.95),
-      finMed: q(finals, 0.5), fin05: q(finals, 0.05), fin95: q(finals, 0.95), halved: halved / runs,
-      ev: p * f * R - (1 - p) * f }; // 1회 기대값 (계좌 대비)
-  }
-
-  function simText(R) {
-    const riskPct = Number(store.get("rrRiskPct", 1)), winPct = Number(store.get("rrWinPct", 40)), trades = Number(store.get("rrTrades", 100));
-    const key = `${R.toFixed(3)}|${riskPct}|${winPct}|${trades}`;
-    if (!simResult || simResult.key !== key) {
-      return `<div><b>모의 계산</b><small>승률 ${winPct}% · 1회 손실 ${riskPct}% · 손익비 1 : ${R.toFixed(2)} · ${trades}번 → [모의 계산 (1만 번)]을 누르세요</small></div>`;
-    }
-    const s = simResult;
-    const acct = Number(store.get("rrAccount", 0));
-    const money = (x) => (acct > 0 ? ` (${Math.round(acct * x).toLocaleString("ko-KR")}원)` : "");
-    return `<div><b>모의 계산</b> <small class="dim">1만 번 · 승률 ${winPct}% · 1회 손실 ${riskPct}% · 1 : ${R.toFixed(2)} · ${trades}번</small>
-        <small>1회 기대값 <b class="${s.ev > 0 ? "good" : "up"}">${fmtPct(s.ev)}</b> ${s.ev > 0 ? "(조건이 맞다면 길게 보면 이익)" : "(길게 보면 손해인 조건)"}</small>
-        <small>최대 연속 손실 보통 <b>${s.streakMed}번</b> · 운이 나쁜 5% <b>${s.streak95}번</b></small>
-        <small>최대 낙폭 보통 <b>${fmtPct(-s.ddMed)}</b> · 운이 나쁜 5% <b class="up">${fmtPct(-s.dd95)}</b></small>
-        <small>${trades}번 뒤 계좌 중간 ${fmtPct(s.finMed - 1)}${money(s.finMed)} · 하위 5% ${fmtPct(s.fin05 - 1)}${money(s.fin05)} · 상위 5% ${fmtPct(s.fin95 - 1)}${money(s.fin95)}</small>
-        <small>중간에 계좌가 반 이하로 줄어든 경우 <b>${(s.halved * 100).toFixed(1)}%</b></small>
-        <small class="dim">매번 그때 계좌 기준 손실 %로 계산 (복리). 승률은 직접 넣은 예상값이라 실제와 다를 수 있습니다. 예측이 아닌 참고값</small></div>`;
-  }
-
   function rrText() {
     const hint = `<small class="note">가격 칸을 차례로 누릅니다: 진입 → 손절 → 목표. [현재가에서 시작]은 진입가를 지금 가격으로 둡니다.
       세 점(상자 왼쪽 원)을 끌어 고칠 수 있고, 다시 누르면 새로 찍습니다 (Esc 취소). 매수/매도 신호가 아닙니다.</small>`;
@@ -830,7 +754,7 @@ const Tools = (() => {
       if (hitS) { outcome = `<b class="up">손절 먼저 도달</b> · 진입 ${i - fill}봉 뒤 (${fmtBarTime(bars[i].time)})`; break; }
     }
     const pnl = (long ? price / e - 1 : e / price - 1);
-    return `${sizeText(e, s, t)}<div><b style="font-size:16px">1 : ${rr.toFixed(2)}</b> <small>${long ? "매수 쪽 (오르면 이익)" : "하락 쪽 (내리면 이익 · 업비트는 현물만)"}</small>
+    return `<div><b style="font-size:16px">1 : ${rr.toFixed(2)}</b> <small>${long ? "매수 쪽 (오르면 이익)" : "하락 쪽 (내리면 이익 · 업비트는 현물만)"}</small>
         <small>수수료 왕복 ${(RR_FEE * 100).toFixed(1)}% 반영하면 1 : ${nrr > 0 ? nrr.toFixed(2) : "0 (이익 없음)"}</small>
         ${r.live ? `<small class="dim">찍는 중 · 누르면 고정</small>` : ""}</div>
       ${head}
@@ -838,7 +762,6 @@ const Tools = (() => {
       <div><b class="up">손절</b> ${fmtPrice(s)} <small>위험 ${fmtPct(-risk)} (${fmtPrice(Math.abs(s - e))})</small></div>
       <div><b>본전 승률</b> ${nrr > 0 ? `${(be * 100).toFixed(0)}%` : "-"}
         <small>이 손익비로 여러 번 하면, 맞는 비율이 이보다 높아야 이익 (수수료 포함)</small></div>
-      ${nrr > 0 ? simText(nrr) : ""}
       <div><b>그 뒤</b>${filled}<small>${ie >= last ? "진입 봉이 진행 중인 봉 (아직 결과 없음)" : outcome}</small>
         <small>지금 ${fmtPrice(price)} · 진입 대비 ${fmtPct(pnl)}</small>
         <small class="dim">마감 봉 고가/저가 기준. 진입이 닿은 봉 안에서의 순서는 모르므로 그 다음 봉부터 봅니다</small></div>${r.live ? "" : hint}`;
@@ -863,14 +786,6 @@ const Tools = (() => {
 
   // ---------- 조작: 패널 ----------
   const onBoxes = (type, fn) => Object.values(BOXES).forEach((id) => $(id).addEventListener(type, fn));
-  // 매수 수량 계산 입력 (손익비 도구): 바꿀 때마다 저장하고 글만 다시
-  onBoxes("input", (e) => {
-    const t = e.target;
-    if (t.id === "rr-acct") { store.set("rrAccount", t.value === "" ? "" : Number(t.value)); renderText(); }
-    if (t.id === "rr-riskpct") { const v = Number(t.value); if (v > 0) { store.set("rrRiskPct", v); renderText(); } }
-    if (t.id === "rr-winpct") { const v = Number(t.value); if (v > 0 && v < 100) store.set("rrWinPct", v); }
-    if (t.id === "rr-trades") { const v = Math.round(Number(t.value)); if (v >= 10 && v <= 1000) store.set("rrTrades", v); }
-  });
   onBoxes("change", (e) => {
     const t = e.target;
     if (t.dataset.tool) return setTool(t.checked ? t.dataset.tool : null);
@@ -896,16 +811,6 @@ const Tools = (() => {
     if (t.id === "tool-clear") { saveManual([]); refresh(); }
     if (t.id === "ruler-clear") { clearRuler(); }
     if (t.id === "rr-clear") { clearRR(); }
-    if (t.id === "rr-sim") { // 모의 계산: 지금 손익비(수수료 반영)로 1만 번
-      const r = model.rr;
-      if (!r?.stop || !r?.target) { simResult = null; renderText(); return; }
-      const e = r.entry.p, risk = Math.abs(r.stop.p / e - 1), reward = Math.abs(r.target.p / e - 1);
-      const R = (reward - RR_FEE) / (risk + RR_FEE);
-      if (!(R > 0)) return;
-      const riskPct = Number(store.get("rrRiskPct", 1)), winPct = Number(store.get("rrWinPct", 40)), trades = Number(store.get("rrTrades", 100));
-      simResult = { key: `${R.toFixed(3)}|${riskPct}|${winPct}|${trades}`, ...simulate(R, riskPct, winPct, trades) };
-      renderText();
-    }
     if (t.id === "rr-now") {
       const last = state.bars.at(-1);
       if (last) { rrDraft = { entry: { t: last.time, p: last.close } }; refresh(); }

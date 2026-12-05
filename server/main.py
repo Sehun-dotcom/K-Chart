@@ -283,9 +283,11 @@ async def kr_export(hs: str = Query(..., pattern=r"^[0-9]{2,10}$"),
 
 # 금융위원회 (공공데이터포털, 같은 키): 상장종목정보(종목코드 -> 법인등록번호), 기업 요약 재무정보
 FSC = {
-    "krx": "https://apis.data.go.kr/1160100/service/GetKrxListedInfoService/getItemInfo",
+    # KRX상장종목정보·주식시세정보는 V2 주소 (/service 없음, 기능 이름도 _V2). 예전 주소는 '등록되지 않은 서비스키'가 남
+    # V2 KRX상장종목정보의 srtnCd는 'A005930'처럼 A가 붙어 온다 (앱에서 떼고 비교)
+    "krx": "https://apis.data.go.kr/1160100/GetKrxListedInfoService_V2/getItemInfo_V2",
     "summ": "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2",
-    "price": "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo",
+    "price": "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2",
 }
 
 

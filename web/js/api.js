@@ -484,9 +484,9 @@ const Api = (() => {
 
   // 금융위원회 API (같은 공공데이터포털 키). op: "krx" 상장종목정보 / "summ" 요약 재무정보
   const FSC_URL = {
-    krx: "https://apis.data.go.kr/1160100/service/GetKrxListedInfoService/getItemInfo",
+    krx: "https://apis.data.go.kr/1160100/GetKrxListedInfoService_V2/getItemInfo_V2", // V2: /service 없음
     summ: "https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2",
-    price: "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService/getStockPriceInfo",
+    price: "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2", // V2: /service 없음
   };
   async function fscGet(op, params) {
     let j;
