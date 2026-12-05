@@ -67,16 +67,17 @@ const Brief = (() => {
   const pct = (v) => (v == null ? "-" : fmtPct(v));
   const bp = (v) => (v == null ? "-" : `${v > 0 ? "+" : ""}${v.toFixed(0)}bp`);
   const cls = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
+  const badge = (v, text) => `<span class="chg ${v > 0 ? "up" : v < 0 ? "down" : "flat"}">${text}</span>`;
 
   function render(r) {
     const groups = [...new Set(r.rows.map((x) => x.group))];
-    const tables = groups.map((g) => `<h4 class="kr-h">${g}</h4>
+    const tables = `<div class="brief-grid">${groups.map((g) => `<div class="brief-card"><h4>${g}</h4>
       <table class="reco-table brief-table"><tbody>${r.rows.filter((x) => x.group === g).map((x) => `<tr class="nohover">
         <td><b>${x.name}</b><small>${x.sym} · ${x.date}</small></td>
-        <td class="num">${x.unit === "bp" ? `${x.last.toFixed(2)}%` : x.last.toLocaleString("ko-KR", { maximumFractionDigits: x.last < 100 ? 2 : 0 })}</td>
-        <td class="num"><span class="${cls(x.d1)}">${x.unit === "bp" ? bp(x.d1) : pct(x.d1)}</span><small>전일 대비</small></td>
+        <td class="num big">${x.unit === "bp" ? `${x.last.toFixed(2)}%` : x.last.toLocaleString("ko-KR", { maximumFractionDigits: x.last < 100 ? 2 : 0 })}</td>
+        <td class="num">${badge(x.d1, x.unit === "bp" ? bp(x.d1) : pct(x.d1))}<small>전일 대비</small></td>
         <td class="num"><span class="${cls(x.d5)}">${x.unit === "bp" ? bp(x.d5) : pct(x.d5)}</span><small>5일</small></td>
-      </tr>`).join("")}</tbody></table>`).join("");
+      </tr>`).join("")}</tbody></table></div>`).join("")}</div>`;
     const notes = r.notes.length
       ? `<ul class="brief-notes">${r.notes.map((n) => `<li>${n.text}${n.v != null ? ` <small>(${n.unit === "bp" ? bp(n.v) : `${n.v > 0 ? "+" : ""}${n.v.toFixed(1)}%`})</small>` : ""}</li>`).join("")}</ul>`
       : `<p class="dim">기준을 넘게 움직인 항목이 없습니다 (조용한 밤).</p>`;

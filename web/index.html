@@ -40,29 +40,45 @@
 
     <!-- 추천 탭: 차트와 분리. 모두 '후보'이며 상승을 보장하지 않는다. -->
     <section id="reco">
-      <div class="reco-bar">
-        <div id="reco-modes">
-          <button data-mode="watch">관심 점검</button>
+      <!-- 왼쪽: 모드 메뉴 (묶음별). 폰에서는 위쪽 가로 칩 -->
+      <nav id="reco-modes">
+        <div class="mgroup"><span class="mg-label">매일 보기</span>
           <button data-mode="brief">아침 브리핑</button>
+          <button data-mode="watch">관심 점검</button>
+        </div>
+        <div class="mgroup"><span class="mg-label">코인</span>
           <button data-mode="rising" class="on">상승 정렬</button>
           <button data-mode="oversold">과매도 반등</button>
           <button data-mode="pattern">차트 패턴</button>
-          <button data-mode="theme">테마</button>
+        </div>
+        <div class="mgroup"><span class="mg-label">주식</span>
           <button data-mode="krflow">국내 수급</button>
           <button data-mode="strise">주식 정렬</button>
+          <button data-mode="theme">테마</button>
+        </div>
+        <div class="mgroup"><span class="mg-label">기록·검증</span>
           <button data-mode="perf">성과 기록</button>
           <button data-mode="bt">검증</button>
         </div>
-        <button id="reco-run">검색 시작</button>
-        <span id="reco-progress"></span>
+      </nav>
+      <div id="reco-main">
+        <div class="reco-head">
+          <div class="rh-text">
+            <h2 id="reco-title">추천</h2>
+            <p id="reco-desc"></p>
+          </div>
+          <div class="rh-act">
+            <button id="reco-run">검색 시작</button>
+            <span id="reco-progress"></span>
+          </div>
+        </div>
+        <div id="reco-btc"></div>
+        <div id="reco-result"></div>
+        <details id="reco-settings">
+          <summary>조건 설정</summary>
+          <form id="reco-form"></form>
+        </details>
       </div>
-      <p id="reco-desc"></p>
-      <div id="reco-btc"></div>
-      <div id="reco-result"></div>
-      <details id="reco-settings">
-        <summary>조건 설정</summary>
-        <form id="reco-form"></form>
-      </details>
     </section>
   </main>
 

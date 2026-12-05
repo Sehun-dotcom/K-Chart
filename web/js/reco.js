@@ -96,6 +96,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 function renderReco() {
   for (const b of document.querySelectorAll("#reco-modes button")) b.classList.toggle("on", b.dataset.mode === reco.mode);
+  // 머리말 제목 = 메뉴에서 고른 모드 이름
+  $("reco-title").textContent = document.querySelector(`#reco-modes button[data-mode="${reco.mode}"]`)?.textContent ?? "추천";
   document.body.classList.toggle("reco-perf", reco.mode === "perf");
   if (reco.mode === "perf") { renderPerf(); return; }
   $("reco-desc").textContent = MODE_DESC[reco.mode];
