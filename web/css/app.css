@@ -78,6 +78,12 @@ body.panel-closed #panel { display: none; }
 #sig-text > div { padding: 5px 0; border-top: 1px solid var(--bg-soft); }
 #sig-text small { display: block; color: var(--text-dim); }
 #sig-text .note { margin-top: 4px; font-size: 11px; }
+/* 손익비: 매수 수량 계산 입력 */
+.rr-acct { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; font-size: 12px; }
+.rr-acct label { display: flex; align-items: center; gap: 6px; }
+.rr-acct input { flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--line-strong); border-radius: 4px; font: inherit; text-align: right; }
+@media (max-width: 767px) { .rr-acct input { min-height: 40px; font-size: 14px; } }
+
 /* 아침 브리핑 */
 .brief-box { padding: 10px 12px; border-radius: 6px; background: var(--bg-soft); margin: 4px 0 8px; font-size: 13px; }
 .brief-notes { margin: 6px 0 0; padding-left: 18px; line-height: 1.7; }
