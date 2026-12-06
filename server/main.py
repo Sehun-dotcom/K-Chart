@@ -4,7 +4,9 @@
 반드시 이 서버를 거쳐서 조회한다. 127.0.0.1에서만 접속한다.
 """
 import asyncio
+import json
 import logging
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -351,6 +353,105 @@ async def no_stale_files(request, call_next):
     if not request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+# ---------- 장중 수급 기록 (외국인 시간대별) ----------
+# 지난 날짜의 시간대별 투자자 매매는 무료 출처가 없어서, 서버가 켜져 있는 동안 장중 5분마다 직접 기록한다.
+# 값은 '오늘 지금까지 누적' (네이버, 억원). 구간 순매수 = 구간 끝 누적 − 구간 시작 누적.
+# 저장: server/data/intraday/YYYYMMDD.json (저장소 제외). 평일 08:55~15:45 (한국 시간), 네이버 날짜가 오늘일 때만.
+KST = timezone(timedelta(hours=9))
+INTRADAY_DIR = Path(__file__).resolve().parent / "data" / "intraday"
+INTRADAY_EVERY = 300  # 초
+
+
+def _num(s):
+    try:
+        return float(str(s).replace(",", "").replace("+", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+async def intraday_snapshot() -> dict | None:
+    """지금 값 한 줄. 네이버 날짜가 오늘이 아니면(휴장·장 전) None."""
+    today = datetime.now(KST).strftime("%Y%m%d")
+    kospi = await naver_get("index/KOSPI/integration", {})
+    deal = kospi.get("dealTrendInfo") or {}
+    if deal.get("bizdate") != today:
+        return None
+    kosdaq = (await naver_get("index/KOSDAQ/integration", {})).get("dealTrendInfo") or {}
+    fut = (await naver_get("index/FUT/integration", {})).get("dealTrendInfo") or {}
+    prog = kospi.get("programTrendInfo") or {}
+    row = {
+        "t": datetime.now(KST).strftime("%H:%M"),
+        "kospiFor": _num(deal.get("foreignValue")), "kospiOrg": _num(deal.get("institutionalValue")),
+        "kospiInd": _num(deal.get("personalValue")),
+        "kosdaqFor": _num(kosdaq.get("foreignValue")) if kosdaq.get("bizdate") == today else None,
+        "futFor": _num(fut.get("foreignValue")) if fut.get("bizdate") == today else None,
+        "progArb": _num(prog.get("indexDifferenceReal")), "progNon": _num(prog.get("indexBiDifferenceReal")),
+    }
+    for key, code in (("kospi", "KOSPI"), ("fut", "FUT")):
+        try:
+            p = await naver_get(code, {}, base="https://polling.finance.naver.com/api/realtime/domestic/index")
+            row[key] = _num(p["datas"][0].get("closePriceRaw"))
+        except Exception:
+            row[key] = None
+    try:
+        y = await naver_get("KRW=X", {"interval": "1d", "range": "1d"}, base=YAHOO_CHART)
+        row["usdkrw"] = y["chart"]["result"][0]["meta"].get("regularMarketPrice")
+    except Exception:
+        row["usdkrw"] = None
+    return row
+
+
+def _intraday_file(date: str) -> Path:
+    return INTRADAY_DIR / f"{date}.json"
+
+
+async def intraday_record_once() -> bool:
+    row = await intraday_snapshot()
+    if not row:
+        return False
+    date = datetime.now(KST).strftime("%Y%m%d")
+    INTRADAY_DIR.mkdir(parents=True, exist_ok=True)
+    f = _intraday_file(date)
+    rows = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    if rows and rows[-1].get("t") == row["t"]:
+        rows[-1] = row  # 같은 분이면 덮어쓴다
+    else:
+        rows.append(row)
+    f.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    return True
+
+
+@app.on_event("startup")
+async def intraday_recorder():
+    async def loop():
+        while True:
+            now = datetime.now(KST)
+            # 다음 5분 경계까지 기다린다 (09:00, 09:05, ...)
+            wait = INTRADAY_EVERY - (now.minute * 60 + now.second) % INTRADAY_EVERY
+            await asyncio.sleep(wait + 2)
+            now = datetime.now(KST)
+            mins = now.hour * 60 + now.minute
+            if now.weekday() < 5 and 8 * 60 + 55 <= mins <= 15 * 60 + 45:
+                try:
+                    if await intraday_record_once():
+                        log.info("intraday flow recorded %s", now.strftime("%H:%M"))
+                except Exception as e:  # 한 번 실패해도 다음 5분에 다시
+                    log.warning("intraday record failed: %s", e)
+    asyncio.create_task(loop())
+
+
+@app.get("/api/kr/intraday")
+async def kr_intraday(date: str = Query("", pattern=r"^([0-9]{8})?$")):
+    """기록한 장중 수급. date 없으면 기록된 날짜 목록."""
+    if not date:
+        files = sorted(INTRADAY_DIR.glob("*.json")) if INTRADAY_DIR.exists() else []
+        return {"dates": [p.stem for p in files], "recording": True}
+    f = _intraday_file(date)
+    if not f.exists():
+        raise HTTPException(404, "그날 기록 없음")
+    return {"date": date, "rows": json.loads(f.read_text(encoding="utf-8"))}
 
 
 # 화면 파일 (맨 마지막에 등록해야 /api 경로를 가리지 않는다)

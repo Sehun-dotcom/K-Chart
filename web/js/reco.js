@@ -27,6 +27,8 @@ const RECO_FIELDS = [
 const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...Backtest.DEFAULTS };
 
 const MODE_DESC = {
+  intraday: "장중 수급: 외국인이 장 초반·장중·장 마감 중 언제 사고 팔았는지. PC 서버가 장중 5분마다 기록한 누적 값으로 흐름 그래프, 구간별 순매수, "
+    + "매수↔매도 전환 시점과 그때 함께 움직인 것(선물·프로그램·달러/원·코스피)을 보여줍니다. '검색 시작' = 최신 기록 불러오기.",
   mkmap: "시장 지도: 국내 업종(네이버 79개) 상자 안에 종목 상자. 크기는 시가총액, 색은 오늘 등락 · 5일 등락 · 외국인+기관 5일 순매수(시가총액 대비) 중 고른 값. "
     + "어느 업종으로 돈이 쏠리는지 한눈에 봅니다. 업종 이름을 누르면 그 업종만, 종목을 누르면 차트로.",
   brief: "아침 브리핑: 어젯밤 미국 증시(S&P500·나스닥·필라델피아 반도체·VIX), 금리·달러(미국 10년물·달러지수·달러/원), "
@@ -57,6 +59,7 @@ const reco = {
   mode: store.get("recoMode", "rising"),
   cfg: { ...RECO_DEFAULTS, ...store.get("recoCfg", {}) },
   krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
+  intraDate: null, // 장중 수급: 고른 날짜 (없으면 최신)
   mapOpts: { mode: store.get("mapMode", "d1"), focus: null, open: null }, // 시장 지도: 색 기준, 크게 본 업종, 폰 목록에서 펼친 업종
   themeOpen: null, // 테마: 펼쳐 본 테마 이름
   running: null, // 진행 중인 검색 표시 (객체가 바뀌면 이전 검색은 중단)
@@ -118,7 +121,7 @@ function renderReco() {
     return;
   }
 
-  $("reco-btc").innerHTML = mkt + (r.mode === "theme" || r.mode === "watch" || r.mode === "brief" || r.mode === "mkmap" ? "" : r.mode === "krflow"
+  $("reco-btc").innerHTML = mkt + (["theme", "watch", "brief", "mkmap", "intraday"].includes(r.mode) ? "" : r.mode === "krflow"
     ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
         · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
     : `<div class="btc ${r.btc.warn ? "warn" : ""}">
@@ -130,6 +133,7 @@ function renderReco() {
 
   if (r.mode === "watch") { $("reco-result").innerHTML = head + watchTable(r.results); return; }
   if (r.mode === "brief") { $("reco-result").innerHTML = head + Brief.render(r); return; }
+  if (r.mode === "intraday") { $("reco-result").innerHTML = head + Intraday.render(r); return; }
   if (r.mode === "mkmap") { $("reco-result").innerHTML = head + MarketMap.render(r, reco.mapOpts, reco.last.krflow?.stockStats); return; }
   if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen, () => { if (reco.view === "reco" && reco.mode === "theme") renderReco(); }); return; }
   if (r.mode === "krflow") {
@@ -398,7 +402,7 @@ $("reco-form").addEventListener("click", (e) => {
 $("reco-run").addEventListener("click", async () => {
   if (reco.running) { reco.running = null; $("reco-progress").textContent = "중지됨"; renderReco(); return; }
   const mode = reco.mode;
-  if (!["krflow", "strise", "theme", "watch", "brief", "mkmap"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
+  if (!["krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
   if (mode === "watch" && !state.favs.size) { $("reco-progress").textContent = "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요"; return; }
 
   const token = {};
@@ -410,7 +414,9 @@ $("reco-run").addEventListener("click", async () => {
       $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
     };
     const cancelled = () => reco.running !== token;
-    const result = mode === "mkmap"
+    const result = mode === "intraday"
+      ? await Intraday.run(reco.intraDate, progress)
+      : mode === "mkmap"
       ? await MarketMap.run(progress, cancelled)
       : mode === "brief"
       ? await Brief.run(progress, cancelled)
@@ -444,6 +450,9 @@ $("reco-run").addEventListener("click", async () => {
 
 // 후보를 누르면 그 코인 차트로 이동 (상승 정렬은 1시간봉, 과매도 반등은 4시간봉으로)
 $("reco-result").addEventListener("click", (e) => {
+  // 장중 수급: 날짜 고르기 → 그날 기록 불러오기
+  const idt = e.target.closest("[data-intra-date]");
+  if (idt) { reco.intraDate = idt.dataset.intraDate; $("reco-run").click(); return; }
   // 시장 지도: 색 기준 바꾸기 / 업종 크게 보기 / 전체로 / 폰 목록 펼치기 / 종목 차트로
   const mm = e.target.closest("[data-map-mode]");
   if (mm) { reco.mapOpts.mode = mm.dataset.mapMode; store.set("mapMode", reco.mapOpts.mode); renderReco(); return; }

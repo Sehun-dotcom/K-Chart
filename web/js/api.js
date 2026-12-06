@@ -216,6 +216,12 @@ const Api = (() => {
     }));
   }
 
+  // 장중 수급 기록 (PC 서버가 5분마다 쌓은 것). 폰에는 서버가 없어 못 본다.
+  async function getKrIntraday(date = "") {
+    if (isNative) throw new Error("장중 수급 기록은 PC 서버(run.bat)가 쌓습니다. 폰에서는 볼 수 없어요");
+    return get("kr/intraday", date ? { date } : {});
+  }
+
   // 업종(섹터) 목록: [{ no, name, changeRate(0.0138=+1.38%), rise, fall, total }]
   async function getKrIndustries() {
     const j = await get("kr/industries");
@@ -737,5 +743,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, getKrIntraday, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

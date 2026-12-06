@@ -4,3 +4,4 @@ __pycache__/
 node_modules/
 android/app/build/
 server/keys.local.json
+server/data/
