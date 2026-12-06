@@ -27,6 +27,8 @@ const RECO_FIELDS = [
 const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...Backtest.DEFAULTS };
 
 const MODE_DESC = {
+  mkmap: "시장 지도: 국내 업종(네이버 79개) 상자 안에 종목 상자. 크기는 시가총액, 색은 오늘 등락 · 5일 등락 · 외국인+기관 5일 순매수(시가총액 대비) 중 고른 값. "
+    + "어느 업종으로 돈이 쏠리는지 한눈에 봅니다. 업종 이름을 누르면 그 업종만, 종목을 누르면 차트로.",
   brief: "아침 브리핑: 어젯밤 미국 증시(S&P500·나스닥·필라델피아 반도체·VIX), 금리·달러(미국 10년물·달러지수·달러/원), "
     + "원자재(유가·금·구리), 한국 관련(EWY·비트코인)의 전일 대비·5일 변화. 맨 위 풀이는 정해 둔 기준을 넘은 것만 씁니다.",
   watch: "관심 점검: 즐겨찾기(★)한 코인·주식을 이 앱의 기준으로 한 번에 봅니다. "
@@ -55,6 +57,7 @@ const reco = {
   mode: store.get("recoMode", "rising"),
   cfg: { ...RECO_DEFAULTS, ...store.get("recoCfg", {}) },
   krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
+  mapOpts: { mode: store.get("mapMode", "d1"), focus: null, open: null }, // 시장 지도: 색 기준, 크게 본 업종, 폰 목록에서 펼친 업종
   themeOpen: null, // 테마: 펼쳐 본 테마 이름
   running: null, // 진행 중인 검색 표시 (객체가 바뀌면 이전 검색은 중단)
   last: {},      // 모드별 마지막 결과 (기기에 저장, 다시 켜도 남음)
@@ -62,7 +65,7 @@ const reco = {
 
 // 모드별 마지막 검색 결과를 기기에 저장한다 (새로고침·앱 재시작 뒤에도 그대로 보이게).
 // 검증(bt)은 받은 봉이 커서 저장하지 않는다. 성과 기록은 따로 저장된다.
-const SAVE_MODES = ["brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
+const SAVE_MODES = ["mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
 for (const m of SAVE_MODES) {
   const r = store.get(`recoLast_${m}`, null);
   if (!r) continue;
@@ -115,7 +118,7 @@ function renderReco() {
     return;
   }
 
-  $("reco-btc").innerHTML = mkt + (r.mode === "theme" || r.mode === "watch" || r.mode === "brief" ? "" : r.mode === "krflow"
+  $("reco-btc").innerHTML = mkt + (r.mode === "theme" || r.mode === "watch" || r.mode === "brief" || r.mode === "mkmap" ? "" : r.mode === "krflow"
     ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
         · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
     : `<div class="btc ${r.btc.warn ? "warn" : ""}">
@@ -127,6 +130,7 @@ function renderReco() {
 
   if (r.mode === "watch") { $("reco-result").innerHTML = head + watchTable(r.results); return; }
   if (r.mode === "brief") { $("reco-result").innerHTML = head + Brief.render(r); return; }
+  if (r.mode === "mkmap") { $("reco-result").innerHTML = head + MarketMap.render(r, reco.mapOpts, reco.last.krflow?.stockStats); return; }
   if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen, () => { if (reco.view === "reco" && reco.mode === "theme") renderReco(); }); return; }
   if (r.mode === "krflow") {
     $("reco-result").innerHTML = head + sectorTable(r) + (r.results.length ? krTable(r.results)
@@ -394,7 +398,7 @@ $("reco-form").addEventListener("click", (e) => {
 $("reco-run").addEventListener("click", async () => {
   if (reco.running) { reco.running = null; $("reco-progress").textContent = "중지됨"; renderReco(); return; }
   const mode = reco.mode;
-  if (!["krflow", "strise", "theme", "watch", "brief"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
+  if (!["krflow", "strise", "theme", "watch", "brief", "mkmap"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
   if (mode === "watch" && !state.favs.size) { $("reco-progress").textContent = "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요"; return; }
 
   const token = {};
@@ -406,7 +410,9 @@ $("reco-run").addEventListener("click", async () => {
       $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
     };
     const cancelled = () => reco.running !== token;
-    const result = mode === "brief"
+    const result = mode === "mkmap"
+      ? await MarketMap.run(progress, cancelled)
+      : mode === "brief"
       ? await Brief.run(progress, cancelled)
       : mode === "watch"
       ? await Watch.run([...state.favs], (m) => marketInfo(m)?.korean_name ?? m, progress, cancelled)
@@ -438,6 +444,30 @@ $("reco-run").addEventListener("click", async () => {
 
 // 후보를 누르면 그 코인 차트로 이동 (상승 정렬은 1시간봉, 과매도 반등은 4시간봉으로)
 $("reco-result").addEventListener("click", (e) => {
+  // 시장 지도: 색 기준 바꾸기 / 업종 크게 보기 / 전체로 / 폰 목록 펼치기 / 종목 차트로
+  const mm = e.target.closest("[data-map-mode]");
+  if (mm) { reco.mapOpts.mode = mm.dataset.mapMode; store.set("mapMode", reco.mapOpts.mode); renderReco(); return; }
+  const fo = e.target.closest("[data-focus]");
+  if (fo) { reco.mapOpts.focus = Number(fo.dataset.focus); renderReco(); return; }
+  if (e.target.closest("[data-map-back]")) { reco.mapOpts.focus = null; renderReco(); return; }
+  const mg = e.target.closest("[data-map-go]");
+  if (mg) {
+    const market = `KRX-${mg.dataset.mapGo}`;
+    state.stockInfo.set(market, { market, korean_name: mg.dataset.name, kr: mg.dataset.kr });
+    if (!isStock()) state.unit = stockUnit();
+    state.market = market;
+    state.asset = "stock";
+    store.set("asset", "stock");
+    store.set("market", market);
+    rememberStock(market);
+    setView("chart");
+    loadStocks(true);
+    renderList();
+    loadChart();
+    return;
+  }
+  const mo = e.target.closest("[data-map-open]");
+  if (mo) { const n = Number(mo.dataset.mapOpen); reco.mapOpts.open = reco.mapOpts.open === n ? null : n; renderReco(); return; }
   const go = e.target.closest("[data-go]"); // 국내 수급: 그 종목 차트로 (주식 목록으로 바꾸고 수급 글이 있는 지표 탭)
   if (go) {
     const c = reco.last.krflow?.results.find((x) => x.code === go.dataset.go);

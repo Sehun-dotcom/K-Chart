@@ -223,6 +223,23 @@ const Api = (() => {
       rise: g.riseCount, fall: g.fallCount, total: g.totalCount }));
   }
 
+  // 업종에 속한 종목 전부 + 시가총액·오늘 등락 (시장 지도용, 코넥스 제외). 100개씩 나눠 받음
+  async function getKrIndustryStocks(no) {
+    const out = [];
+    for (let page = 1; page <= 20; page++) {
+      const j = await get("kr/industry", { no: String(no), page: String(page) });
+      const s = j.stocks ?? [];
+      for (const x of s) {
+        if (x.stockEndType !== "stock") continue;
+        out.push({ code: x.itemCode, name: x.stockName, price: num(x.closePriceRaw ?? x.closePrice),
+          changeRate: num(x.fluctuationsRatio) / 100, mv: num(x.marketValueRaw) ?? 0,
+          kr: x.sosok === "1" ? "KOSDAQ" : "KOSPI" });
+      }
+      if (s.length < 100 || page * 100 >= (j.totalCount ?? 0)) break;
+    }
+    return out;
+  }
+
   // 업종에 속한 종목 코드 전부 (100개씩 나눠 받음)
   async function getKrIndustryCodes(no) {
     const codes = [];
@@ -720,5 +737,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

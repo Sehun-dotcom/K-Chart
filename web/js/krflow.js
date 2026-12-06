@@ -100,8 +100,10 @@ const KrFlow = (() => {
   function stockStat(s, rows) {
     const amt = (r) => ((r.foreign ?? 0) + (r.organ ?? 0)) * (r.close ?? 0);
     const r0 = rows[0];
+    const c0 = rows[0]?.close, c5 = rows[5]?.close; // 최근 날짜 종가, 5거래일 전 종가
     return { code: s.code, name: s.name, amt1: r0 ? amt(r0) : 0,
       amt5: rows.slice(0, 5).reduce((a, r) => a + amt(r), 0),
+      chg5: c0 && c5 ? c0 / c5 - 1 : null,
       both: !!r0 && r0.foreign > 0 && r0.organ > 0 };
   }
 
@@ -138,7 +140,9 @@ const KrFlow = (() => {
     // 연속 일수가 긴 순, 같으면 최근 날짜 비율 합이 큰 순
     results.sort((a, b) => b.days - a.days || (b.fr + b.or) - (a.fr + a.or));
     return { mode: "krflow", results, excluded, checked: stocks.length, marketStatus, startedAt, finishedAt: new Date(),
-      sectors: sectorSummary(stats, sectors), sectorError };
+      sectors: sectorSummary(stats, sectors), sectorError,
+      // 시장 지도의 '5일 등락'·'외국인+기관 5일' 색에 쓰는 종목별 값 (조회한 시가총액 상위 종목만)
+      stockStats: Object.fromEntries(stats.map((s) => [s.code, { chg5: s.chg5, amt5: s.amt5 }])) };
   }
 
   return { DEFAULTS, run, finality };

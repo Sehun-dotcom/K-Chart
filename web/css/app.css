@@ -451,3 +451,43 @@ body:not(.stock) .stock-only { display: none; }
   #market { display: none; } /* 머리줄이 좁을 때: 종목 코드는 이름·목록과 겹치므로 숨김 */
   #top { gap: 10px; }
 }
+
+/* ---------- 시장 지도 (추천 탭) ---------- */
+.map-ctrl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.map-ctrl .seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+.map-ctrl .seg button { border: 0; background: none; border-radius: 8px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; color: var(--text-dim); }
+.map-ctrl .seg button.on { background: var(--text); color: #fff; }
+.map-back { border: 1px solid var(--line-strong); background: var(--bg); border-radius: 8px; padding: 6px 12px; font-size: 12.5px; }
+.map-legend { display: flex; margin-left: auto; border-radius: 6px; overflow: hidden; font-size: 10.5px; font-weight: 700; }
+.map-legend span { padding: 3px 7px; }
+.map-box { position: relative; width: 100%; aspect-ratio: 5 / 3; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 12px; overflow: hidden; }
+.map-sec { position: absolute; box-shadow: inset 0 0 0 1px #fff; background: #f3f5f8; }
+.map-head { position: absolute; left: 0; right: 0; top: 0; padding: 1px 6px; font-size: 11px; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: zoom-in; color: var(--text); }
+.map-head:hover { background: #e6ebf2; }
+.map-head span { font-weight: 700; margin-left: 4px; }
+.map-tile { position: absolute; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center; overflow: hidden; cursor: pointer; line-height: 1.2;
+  font-variant-numeric: tabular-nums; transition: filter 0.1s; }
+.map-tile:hover { filter: brightness(0.92); }
+.map-tile.rest { cursor: default; opacity: 0.85; }
+.map-tile b { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96%; }
+.map-tile span { font-size: 10.5px; font-weight: 600; }
+.map-list { display: none; }
+@media (max-width: 767px) {
+  .map-box { display: none; }
+  .map-legend { margin-left: 0; }
+  .map-list { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .map-list-row { display: grid; grid-template-columns: 1fr 90px 64px; align-items: center; gap: 8px; padding: 10px 12px;
+    border-bottom: 1px solid #eef1f4; min-height: 48px; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .map-list-row .nm small { display: block; color: var(--text-dim); font-size: 11px; }
+  .map-list-row .bar { position: relative; height: 8px; background: var(--bg-soft); border-radius: 4px; }
+  .map-list-row .bar i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .map-list-row b { text-align: right; font-size: 13px; }
+  .map-list-stocks { background: var(--bg-soft); padding: 4px 12px 8px; }
+  .map-list-stocks > div { display: grid; grid-template-columns: 1fr auto 64px; gap: 8px; padding: 8px 0; min-height: 40px; align-items: center;
+    border-bottom: 1px solid #e6e9ee; font-size: 13px; cursor: pointer; }
+  .map-list-stocks small { color: var(--text-dim); }
+  .map-list-stocks b { text-align: right; }
+}
