@@ -529,6 +529,47 @@ body:not(.stock) .stock-only { display: none; }
   #batch-note { white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 }
 
+/* 종목 분석: 그래프 카드 6개 */
+.cpick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+.cpick > button, .cres button, .crange button { border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+.cpick > button.on, .crange button.on { border-color: var(--down); color: var(--down); font-weight: 700; background: #f2f6ff; }
+#co-q { flex: 1; min-width: 180px; max-width: 280px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px; font: inherit; font-size: 13px; }
+.cres { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.cres small { color: var(--text-dim); }
+.chead { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin-bottom: 12px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; align-items: center; font-variant-numeric: tabular-nums; }
+.chead h3 { margin: 0 0 4px; font-size: 20px; }
+.chead h3 small { font-size: 12px; color: var(--text-dim); font-weight: 400; }
+.chead-px { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.chead-px > b:first-child { font-size: 22px; }
+.chead-kv { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
+.chead-kv > div { display: flex; flex-direction: column; }
+.chead-kv small { font-size: 11px; color: var(--text-dim); }
+.chead-kv b { font-size: 13.5px; }
+.cgo { border: 1px solid var(--down); color: var(--down); background: var(--bg); border-radius: 8px; padding: 6px 12px; font-weight: 700; }
+.cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+.ccard { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 6px; }
+.cc-head { display: flex; align-items: baseline; gap: 8px; }
+.cc-head b { font-size: 14px; }
+.cc-head small { font-size: 11.5px; color: var(--text-dim); }
+.cc-head small b.up { color: var(--up); } .cc-head small b.down { color: var(--down); }
+.cc-foot { font-size: 11px; line-height: 1.45; margin-top: auto; }
+.cchart { width: 100%; height: auto; display: block; }
+.cchart .cg { stroke: var(--line); stroke-width: 1; }
+.cchart .c0 { stroke: var(--line-strong); stroke-width: 1; }
+.cchart .ct { font-size: 11px; fill: var(--text-dim); font-family: inherit; }
+.cchart .cv { font-size: 10.5px; font-weight: 700; }
+.clegend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 12px; color: var(--text-dim); }
+.clegend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.clegend i.ln { height: 3px; border-radius: 2px; vertical-align: 3px; width: 14px; }
+.crange { display: flex; gap: 4px; }
+.crange button { padding: 3px 9px; font-size: 12px; }
+.creports { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-top: 12px; font-size: 13px; }
+.creports summary { cursor: pointer; font-weight: 700; }
+.creports ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.8; }
+.creports small { color: var(--text-dim); }
+#fin-more { float: right; border: 0; background: none; color: var(--down); font-size: 12px; font-weight: 700; padding: 0; }
+
 /* 오늘 (한 장 요약): 큰 숫자 카드 + 작은 그래프 */
 .tsec { font-size: 15px; font-weight: 800; margin: 18px 0 10px; display: flex; align-items: baseline; gap: 8px; }
 .tsec:first-child { margin-top: 2px; }

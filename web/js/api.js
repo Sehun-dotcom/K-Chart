@@ -83,6 +83,8 @@ const Api = (() => {
       "kr/search": () => ["https://ac.stock.naver.com/ac", { q: params.q, target: "stock" }],
       "us/chart": () => [`https://query1.finance.yahoo.com/v8/finance/chart/${params.symbol}`, { interval: params.interval ?? "1d", range: params.range ?? "1y" }],
       "kr/basic": () => [`${N}/stock/${params.code}/basic`, {}],
+      "kr/company": () => params.kind === "research" ? [`${N}/research/stock/${params.code}`, { pageSize: "20" }]
+        : [`${N}/stock/${params.code}/${params.kind === "integration" ? "integration" : `finance/${params.kind}`}`, {}],
       "kr/stocks": () => [`${N}/stocks/marketValue/${params.market}`, { page: String(params.page ?? 1), pageSize: String(params.size ?? 100) }],
       "kr/trend": () => [`${N}/stock/${params.code}/trend`, { pageSize: String(params.size ?? 20) }],
       "kr/industries": () => [`${N}/stocks/industry`, { page: "1", pageSize: "100" }],
@@ -692,6 +694,13 @@ const Api = (() => {
     }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time).slice(-count);
   }
 
+  // 종목 분석 화면용 (네이버): 연간·분기 실적(추정 포함), 종합 정보, 증권사 리포트 목록. 원본 JSON 그대로
+  async function getKrCompany(code) {
+    const [annual, quarter, integ, research] = await Promise.all(["annual", "quarter", "integration", "research"]
+      .map((kind) => get("kr/company", { code, kind }).catch(() => null)));
+    return { annual, quarter, integ, research };
+  }
+
   // 지수 오늘 투자자별 순매수 등 (네이버 integration: dealTrendInfo = 개인·외국인·기관 억원, 장중 잠정)
   async function getKrIndexDeal(code) {
     return get("kr/idx", { code, kind: "integration" });
@@ -748,5 +757,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, getKrIntraday, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, getKrIndexDeal, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, getKrIntraday, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, getKrIndexDeal, getKrCompany, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

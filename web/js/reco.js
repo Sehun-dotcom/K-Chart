@@ -27,6 +27,8 @@ const RECO_FIELDS = [
 const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...Backtest.DEFAULTS };
 
 const MODE_DESC = {
+  company: "종목 분석: 한 종목의 연간·분기 실적(증권사 추정 E 포함), EPS, PER·PBR, 주가 추이, 증권사 목표주가를 그래프로 봅니다. "
+    + "위에서 관심 종목을 누르거나 검색하세요. 숫자를 그림으로 보여 줄 뿐 판단은 하지 않습니다.",
   today: "오늘: 한 장 요약. 지금 시장(코스피·코스닥 지수와 오늘 순매수, 외국인 현물·선물, 비트코인)은 '검색 시작'으로 새로 받고, "
     + "밤사이 해외와 오늘의 후보는 각 검색의 마지막 결과를 모아 보여 줍니다. '한 번에 검색'을 하면 전부 새로 채워집니다.",
   intraday: "장중 수급: 외국인이 장 초반·장중·장 마감 중 언제 사고 팔았는지. PC 서버가 장중 5분마다 기록한 누적 값으로 흐름 그래프, 구간별 순매수, "
@@ -64,13 +66,14 @@ const reco = {
   intraDate: null, // 장중 수급: 고른 날짜 (없으면 최신)
   mapOpts: { mode: store.get("mapMode", "d1"), focus: null, open: null }, // 시장 지도: 색 기준, 크게 본 업종, 폰 목록에서 펼친 업종
   themeOpen: null, // 테마: 펼쳐 본 테마 이름
+  co: { cur: null, range: store.get("coRange", "1y"), results: [] }, // 종목 분석: 고른 종목, 주가 기간, 검색 결과
   running: null, // 진행 중인 검색 표시 (객체가 바뀌면 이전 검색은 중단)
   last: {},      // 모드별 마지막 결과 (기기에 저장, 다시 켜도 남음)
 };
 
 // 모드별 마지막 검색 결과를 기기에 저장한다 (새로고침·앱 재시작 뒤에도 그대로 보이게).
 // 검증(bt)은 받은 봉이 커서 저장하지 않는다. 성과 기록은 따로 저장된다.
-const SAVE_MODES = ["today", "mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
+const SAVE_MODES = ["today", "company", "mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
 for (const m of SAVE_MODES) {
   const r = store.get(`recoLast_${m}`, null);
   if (!r) continue;
@@ -117,6 +120,11 @@ function renderReco() {
   const mkt = reco.mode === "strise" || reco.mode === "krflow"
     ? MktFlow.box(() => { if (reco.view === "reco" && (reco.mode === "strise" || reco.mode === "krflow")) renderReco(); }) : "";
   const r = reco.last[reco.mode];
+  if (reco.mode === "company") {
+    $("reco-btc").innerHTML = "";
+    $("reco-result").innerHTML = Company.render(r, { range: reco.co.range, cur: coTarget() }, coCands(r), reco.co.results);
+    return;
+  }
   if (reco.mode === "today") { // 지금 시장은 이 모드 결과, 나머지는 다른 검색의 마지막 결과
     $("reco-btc").innerHTML = "";
     $("reco-result").innerHTML = Today.render(r, reco.last);
@@ -407,14 +415,35 @@ $("reco-form").addEventListener("click", (e) => {
 });
 
 // 한 모드 검색 ('검색 시작'과 '한 번에 검색' 공용). 결과 객체 또는 null
-const NO_COIN_LIST = ["today", "krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"];
+// 종목 분석 대상: 고른 종목 → 지금 차트의 주식 → 마지막 결과 → 주식 즐겨찾기 첫 번째 → 삼성전자
+function coTarget() {
+  return reco.co.cur ?? (isStock() ? state.market : null) ?? reco.last.company?.market
+    ?? [...state.favs].find((m) => isStock(m)) ?? "KRX-005930";
+}
+// 위쪽 칩: 주식 즐겨찾기 + 지금 대상
+function coCands(r) {
+  const ms = [...new Set([...[...state.favs].filter((m) => isStock(m)), coTarget(), ...(r ? [r.market] : [])])];
+  return ms.map((m) => ({ market: m, name: m === r?.market ? r.name : marketName(m) }));
+}
+function coOpen(market, name, kr) {
+  if (name) { state.stockInfo.set(market, { market, korean_name: name, kr }); store.set("stockInfo", Object.fromEntries(state.stockInfo)); }
+  reco.co.cur = market;
+  reco.co.results = [];
+  if (reco.mode !== "company") goMode("company");
+  if (reco.running) reco.running = null;
+  $("reco-run").click();
+}
+
+const NO_COIN_LIST = ["today", "company", "krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"];
 function cannotRun(mode) {
   if (!NO_COIN_LIST.includes(mode) && !state.markets.length) return "코인 목록을 아직 못 받았습니다";
   if (mode === "watch" && !state.favs.size) return "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요";
   return "";
 }
 async function runMode(mode, progress, cancelled, onNote) {
-  return mode === "today"
+  return mode === "company"
+    ? await Company.run(coTarget(), marketName(coTarget()), progress)
+    : mode === "today"
     ? await Today.run(progress, cancelled)
     : mode === "intraday"
     ? await Intraday.run(reco.intraDate, progress)
@@ -572,10 +601,36 @@ $("batch-list").addEventListener("change", (e) => {
 });
 renderBatch();
 
+// 종목 분석: 검색창에서 Enter → 네이버 종목 검색 결과를 칩으로
+$("reco-result").addEventListener("keydown", async (e) => {
+  if (e.target.id !== "co-q" || e.key !== "Enter") return;
+  const q = e.target.value.trim();
+  if (!q) return;
+  try { reco.co.results = (await Api.searchKr(q)).slice(0, 8); } catch { reco.co.results = []; }
+  renderReco();
+  $("co-q")?.focus();
+});
+// 차트 오른쪽 '실적' 칸의 [종목 분석 →]: 지금 종목으로 종목 분석 화면
+$("fin-more")?.addEventListener("click", () => { setView("reco"); coOpen(state.market); });
+
 // 후보를 누르면 그 코인 차트로 이동 (상승 정렬은 1시간봉, 과매도 반등은 4시간봉으로)
 $("reco-result").addEventListener("click", (e) => {
   const tm = e.target.closest("[data-tmode]"); // 오늘: 후보 카드 → 그 검색 화면
   if (tm) { goMode(tm.dataset.tmode); return; }
+  // 종목 분석: 종목 고르기 / 주가 기간 / 차트로
+  const co = e.target.closest("[data-co]");
+  if (co) { coOpen(co.dataset.co, co.dataset.coName, co.dataset.coKr); return; }
+  const cr = e.target.closest("[data-co-range]");
+  if (cr) { reco.co.range = cr.dataset.coRange; store.set("coRange", reco.co.range); renderReco(); return; }
+  const cc = e.target.closest("[data-co-chart]");
+  if (cc) {
+    const market = cc.dataset.coChart;
+    if (!isStock()) state.unit = stockUnit();
+    state.market = market; state.asset = "stock";
+    store.set("asset", "stock"); store.set("market", market);
+    rememberStock(market); setView("chart"); loadStocks(true); renderList(); loadChart();
+    return;
+  }
   // 장중 수급: 날짜 고르기 → 그날 기록 불러오기
   const idt = e.target.closest("[data-intra-date]");
   if (idt) { reco.intraDate = idt.dataset.intraDate; $("reco-run").click(); return; }

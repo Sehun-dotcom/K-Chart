@@ -312,6 +312,15 @@ async def kr_search(q: str = Query(..., min_length=1, max_length=30)):
     return await naver_get("ac", {"q": q, "target": "stock"}, base=NAVER_AC)
 
 
+@app.get("/api/kr/company")
+async def kr_company(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$"),
+                     kind: str = Query(..., pattern=r"^(annual|quarter|integration|research)$")):
+    """종목 분석 화면용 (네이버): 연간·분기 실적(추정 포함), 종합 정보(목표주가 평균 등), 증권사 리포트 목록."""
+    if kind == "research":
+        return await naver_get(f"research/stock/{code}", {"pageSize": 20})
+    return await naver_get(f"stock/{code}/{'integration' if kind == 'integration' else 'finance/' + kind}", {})
+
+
 @app.get("/api/kr/basic")
 async def kr_basic(code: str = Query(..., pattern=r"^[0-9A-Z]{6}$")):
     """종목 현재가·등락률·장 상태."""
