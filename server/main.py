@@ -244,22 +244,6 @@ def data_go_kr_key() -> str:
     return unquote(key)
 
 
-def data_go_kr_keys() -> list[str]:
-    """금융위원회 API용 키 목록: dataGoKr, 그다음 dataGoKr2 (있으면). 앞 키가 '등록되지 않은 키'면 다음 키로."""
-    import json
-    from urllib.parse import unquote
-    try:
-        j = json.loads(KEYS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        j = {}
-    keys = []
-    for name in ("dataGoKr", "dataGoKr2"):
-        k = unquote(str(j.get(name, "")).strip())
-        if k and k not in keys:
-            keys.append(k)
-    return keys
-
-
 @app.get("/api/kr/export")
 async def kr_export(hs: str = Query(..., pattern=r"^[0-9]{2,10}$"),
                     start: str = Query(..., pattern=r"^[0-9]{6}$"), end: str = Query(..., pattern=r"^[0-9]{6}$"),
@@ -301,37 +285,25 @@ async def kr_fsc(op: str = Query(..., pattern=r"^(krx|summ|price)$"),
                  beginBasDt: str | None = Query(None, pattern=r"^[0-9]{8}$"),
                  endBasDt: str | None = Query(None, pattern=r"^[0-9]{8}$"),
                  numOfRows: int = Query(20, ge=1, le=3000)):
-    """금융위원회 API 중계 (JSON 그대로). 키가 두 개면 앞 키가 막힐 때(401/403) 다음 키로 다시 시도."""
-    keys = data_go_kr_keys()
-    if not keys:
+    """금융위원회 API 중계 (JSON 그대로)."""
+    key = data_go_kr_key()
+    if not key:
         raise HTTPException(400, "공공데이터포털 키 없음 (server/keys.local.json 의 dataGoKr)")
-    base = {"resultType": "json", "numOfRows": numOfRows}
+    params = {"resultType": "json", "numOfRows": numOfRows, "serviceKey": key}
     for k, v in (("likeSrtnCd", likeSrtnCd), ("crno", crno), ("bizYear", bizYear),
                  ("beginBasDt", beginBasDt), ("endBasDt", endBasDt)):
         if v:
-            base[k] = v
-    last = ""
-    for i, key in enumerate(keys):
-        r = None
-        for attempt in range(1, 4):
-            try:
-                r = await naver.get(FSC[op], params={**base, "serviceKey": key}, timeout=30)
-                break
-            except httpx.TransportError:
-                await asyncio.sleep(1.0 * attempt)
-        if r is None:
-            raise HTTPException(503, "금융위원회 연결 실패 (재시도 후에도 실패)")
+            params[k] = v
+    for attempt in range(1, 4):
+        try:
+            r = await naver.get(FSC[op], params=params, timeout=30)
+        except httpx.TransportError:
+            await asyncio.sleep(1.0 * attempt)
+            continue
         if r.status_code == 200:
-            if i > 0:
-                log.info("FSC %s: key #%d worked", op, i + 1)
             return r.json()
-        text = r.text
-        for k in keys:
-            text = text.replace(k, "<KEY>")
-        last = f"키 {i + 1}번 ({r.status_code}): {text[:300]}"
-        if r.status_code not in (401, 403):
-            break
-    raise HTTPException(502, f"금융위원회 조회 실패 · {last}")
+        raise HTTPException(502, f"금융위원회 조회 실패 ({r.status_code}): {r.text.replace(key, '<KEY>')[:300]}")
+    raise HTTPException(503, "금융위원회 연결 실패 (재시도 후에도 실패)")
 
 
 @app.get("/api/kr/search")

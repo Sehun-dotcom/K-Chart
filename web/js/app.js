@@ -55,6 +55,7 @@ const state = {
   panelOpen: store.get("panelOpen", true),
   showZones: store.get("showZones", false), // 매물대 (기본 꺼짐)
   showSignals: store.get("showSignals", false), // 매수/매도 후보 화살표 (기본 꺼짐)
+  showOldSignals: store.get("showOldSignals", false), // 옛 후보 4종(추세 진입 등)도 차트에 (기본은 ★ 돌파 정렬만)
   showBreakout: store.get("showBreakout", false), // 시간대별 돌파 강도 (기본 꺼짐)
   tool: null,                                    // 켜진 분석 도구 (한 번에 하나, 켤 때마다 기본 꺼짐)
   toolHideMA: store.get("toolHideMA", true),     // 도구가 켜져 있는 동안 이동평균선 숨기기
@@ -536,6 +537,8 @@ async function loadComboCtx() {
 function renderSignals() {
   const el = $("sig-text");
   $("sig-on").checked = state.showSignals;
+  $("sig-old").checked = state.showOldSignals;
+  $("sig-old").disabled = !state.showSignals;
   const bars = state.bars;
   if (!state.showSignals || bars.length < 110) {
     sigMarkers.setMarkers([]);
@@ -548,7 +551,9 @@ function renderSignals() {
   const cfg = typeof reco !== "undefined" ? reco.cfg : {};
   const combo = ctx && !Api.isStable(state.market) ? Ind.comboBreakout(bars, ctx, { volBoost: cfg.volBoost ?? 1.5, zoneRoomPct: cfg.zoneRoomPct ?? 3 }) : [];
   const all = [...Ind.signals(bars), ...combo].sort((a, b) => a.i - b.i);
-  const recent = all.slice(-SIG_SHOW);
+  // 옛 후보 4종(추세 진입·과매도 반등·추세 이탈·과열 꺾임)은 검증에서 약해서 기본은 숨긴다. 성과 기록에는 계속 저장
+  const shown = state.showOldSignals ? all : combo;
+  const recent = shown.slice(-SIG_SHOW);
   // 돌파 정렬은 드물게 나오므로 최근 6개 밖이어도 가장 최근 1개는 함께 보여 준다
   if (combo.length && !recent.includes(combo.at(-1))) recent.unshift(combo.at(-1));
   // 성과 기록에 저장 (추천 탭 '성과 기록'). 후보 목록이 바뀔 때만 (3초마다 갱신되므로)
@@ -573,10 +578,11 @@ function renderSignals() {
   el.innerHTML = (recent.length ? recent.slice().reverse().map((s) => `<div>
       <b style="color:${SIG_COLOR[s.kind === "combo" ? "combo" : s.side]}">${s.kind === "combo" ? "★ 매수" : s.side === "buy" ? "▲ 매수" : "▼ 매도"} 후보 · ${s.name}</b>
       <small>${fmtT(bars[s.i].time)} (${last - s.i}봉 전) · 종가 ${fmtPrice(s.price)} → 지금 ${fmtPct(price / s.price - 1)}</small>
-      <small>${s.reason}${s.ma50 != null ? ` · MA50 ${fmtPrice(s.ma50)}` : ""}</small></div>`).join("") : `<div><small>최근 ${bars.length}봉 안에 후보 없음</small></div>`)
+      <small>${s.reason}${s.ma50 != null ? ` · MA50 ${fmtPrice(s.ma50)}` : ""}</small></div>`).join("") : `<div><small>최근 ${bars.length}봉 안에 ${state.showOldSignals ? "" : "★ "}후보 없음</small></div>`)
     + comboNote(ctx, bars)
-    + `<small class="note">마감된 봉 기준. 기존 규칙(상승 정렬·과매도·추격 방지)을 신호로 옮긴 '후보'이며 매수/매도 권유가 아닙니다.
-        15분·1시간·4시간봉 후보는 추천 탭 '성과 기록'에 저장되어 4시간·24시간 뒤 결과가 쌓입니다.</small>`;
+    + `<small class="note">마감된 봉 기준 '후보'이며 매수/매도 권유가 아닙니다.
+        ${state.showOldSignals ? "" : "옛 후보 4종(추세 진입·과매도 반등·추세 이탈·과열 꺾임)은 숨김 (검증에서 약함, 체크하면 보임). "}
+        코인 15분·1시간·4시간봉 후보는 숨겨도 추천 탭 '성과 기록'에 계속 저장되어 4시간·24시간 뒤 결과가 쌓입니다.</small>`;
 }
 
 // 돌파 정렬 설명: 조건과 지금 시장·상위 봉 상태, 판정 가능한 기간
@@ -672,6 +678,11 @@ setInterval(loadBreakouts, BRK_POLL_MS);
 $("sig-on").addEventListener("change", (e) => {
   state.showSignals = e.target.checked;
   store.set("showSignals", state.showSignals);
+  renderSignals();
+});
+$("sig-old").addEventListener("change", (e) => {
+  state.showOldSignals = e.target.checked;
+  store.set("showOldSignals", state.showOldSignals);
   renderSignals();
 });
 
