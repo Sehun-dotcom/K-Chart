@@ -42,6 +42,11 @@
     <section id="reco">
       <!-- 왼쪽: 모드 메뉴 (묶음별). 폰에서는 위쪽 가로 칩 -->
       <nav id="reco-modes">
+        <div class="mgroup batch">
+          <button id="batch-run" type="button">⚡ 한 번에 검색</button>
+          <details id="batch-pick"><summary>고르기</summary><div id="batch-list"></div></details>
+          <small id="batch-note"></small>
+        </div>
         <div class="mgroup"><span class="mg-label">매일 보기</span>
           <button data-mode="brief">아침 브리핑</button>
           <button data-mode="watch">관심 점검</button>

@@ -399,11 +399,51 @@ $("reco-form").addEventListener("click", (e) => {
   if (reco.mode === "bt") { Backtest.recalc(reco.cfg); Backtest.render(reco.cfg); }
 });
 
+// 한 모드 검색 ('검색 시작'과 '한 번에 검색' 공용). 결과 객체 또는 null
+const NO_COIN_LIST = ["krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"];
+function cannotRun(mode) {
+  if (!NO_COIN_LIST.includes(mode) && !state.markets.length) return "코인 목록을 아직 못 받았습니다";
+  if (mode === "watch" && !state.favs.size) return "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요";
+  return "";
+}
+async function runMode(mode, progress, cancelled, onNote) {
+  return mode === "intraday"
+    ? await Intraday.run(reco.intraDate, progress)
+    : mode === "mkmap"
+    ? await MarketMap.run(progress, cancelled)
+    : mode === "brief"
+    ? await Brief.run(progress, cancelled)
+    : mode === "watch"
+    ? await Watch.run([...state.favs], (m) => marketInfo(m)?.korean_name ?? m, progress, cancelled)
+    : mode === "theme"
+    ? await Themes.run({ ...reco.cfg }, progress, cancelled)
+    : mode === "strise"
+    ? await Scan.runStock({ ...reco.cfg }, progress, cancelled)
+    : mode === "bt"
+    ? await Backtest.run({ ...reco.cfg }, state.markets, progress, cancelled)
+    : mode === "krflow"
+    ? await KrFlow.run({ ...reco.cfg }, progress, cancelled, onNote)
+    : await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets, progress, cancelled);
+}
+// 결과를 남기고(기기 저장·성과 기록) 덧붙일 글을 돌려준다
+function keepResult(mode, result) {
+  let note = "";
+  reco.last[mode] = result;
+  if (SAVE_MODES.includes(mode) && !saveResult(mode, result)) note += " · 결과 저장 실패 (저장 공간 부족)";
+  if (mode === "rising" || mode === "oversold") { // 성과 기록은 상승 정렬·과매도 반등 추천만 (9단계)
+    const added = Perf.add(result, reco.cfg); // 4시간 안 같은 추천은 건너뜀
+    note += ` · 성과 기록 ${added}개 저장`;
+  }
+  return note;
+}
+
 $("reco-run").addEventListener("click", async () => {
   if (reco.running) { reco.running = null; $("reco-progress").textContent = "중지됨"; renderReco(); return; }
   const mode = reco.mode;
-  if (!["krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"].includes(mode) && !state.markets.length) { $("reco-progress").textContent = "코인 목록을 아직 못 받았습니다"; return; }
-  if (mode === "watch" && !state.favs.size) { $("reco-progress").textContent = "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요"; return; }
+  const why = cannotRun(mode);
+  if (why) { $("reco-progress").textContent = why; return; }
+  const bs = reco.batch?.st[mode]?.s;
+  if (bs === "run" || bs === "wait") { $("reco-progress").textContent = "'한 번에 검색'에서 이 검색이 진행 중입니다"; return; }
 
   const token = {};
   reco.running = token;
@@ -414,32 +454,9 @@ $("reco-run").addEventListener("click", async () => {
       $("reco-progress").textContent = m ? `${done + 1} / ${total} 조회 중 · ${m.korean_name ?? m.name}` : `${total}개 조회 완료`;
     };
     const cancelled = () => reco.running !== token;
-    const result = mode === "intraday"
-      ? await Intraday.run(reco.intraDate, progress)
-      : mode === "mkmap"
-      ? await MarketMap.run(progress, cancelled)
-      : mode === "brief"
-      ? await Brief.run(progress, cancelled)
-      : mode === "watch"
-      ? await Watch.run([...state.favs], (m) => marketInfo(m)?.korean_name ?? m, progress, cancelled)
-      : mode === "theme"
-      ? await Themes.run({ ...reco.cfg }, progress, cancelled)
-      : mode === "strise"
-      ? await Scan.runStock({ ...reco.cfg }, progress, cancelled)
-      : mode === "bt"
-      ? await Backtest.run({ ...reco.cfg }, state.markets, progress, cancelled)
-      : mode === "krflow"
-      ? await KrFlow.run({ ...reco.cfg }, progress, cancelled,
-          (note) => { if (reco.running === token) $("reco-progress").textContent = note; })
-      : await Scan.run(mode, { ...reco.cfg, swingN: state.swingN }, state.markets, progress, cancelled);
-    if (result) {
-      reco.last[mode] = result;
-      if (SAVE_MODES.includes(mode) && !saveResult(mode, result)) $("reco-progress").textContent += " · 결과 저장 실패 (저장 공간 부족)";
-      if (mode === "rising" || mode === "oversold") { // 성과 기록은 상승 정렬·과매도 반등 추천만 (9단계)
-        const added = Perf.add(result, reco.cfg); // 4시간 안 같은 추천은 건너뜀
-        $("reco-progress").textContent += ` · 성과 기록 ${added}개 저장`;
-      }
-    }
+    const result = await runMode(mode, progress, cancelled,
+      (note) => { if (reco.running === token) $("reco-progress").textContent = note; });
+    if (result) $("reco-progress").textContent += keepResult(mode, result);
   } catch (e) {
     $("reco-progress").textContent = `검색 실패: ${e.message}`;
   } finally {
@@ -447,6 +464,103 @@ $("reco-run").addEventListener("click", async () => {
     renderReco();
   }
 });
+
+// ---------- 한 번에 검색 ----------
+// 고른 검색을 차례로 돌려 결과를 모드별로 남긴다. 주식·브리핑(네이버·야후)과 코인(업비트)은 요청 제한이 따로라 두 줄로 동시에 돌린다.
+// 시장 지도는 국내 수급 결과(5일 등락·수급 색)를 쓰므로 국내 수급 뒤에 둔다. 검증은 오래 걸려 넣지 않는다.
+const BATCH_ALL = [
+  { mode: "brief", lane: "kr" }, { mode: "krflow", lane: "kr" }, { mode: "strise", lane: "kr" },
+  { mode: "theme", lane: "kr" }, { mode: "mkmap", lane: "kr" },
+  { mode: "watch", lane: "coin" }, { mode: "rising", lane: "coin" }, { mode: "oversold", lane: "coin" }, { mode: "pattern", lane: "coin" },
+];
+let batchSel = new Set(store.get("batchModes", BATCH_ALL.map((b) => b.mode)));
+reco.batch = null; // { token, st: { 모드: { s: wait|run|done|fail|skip, note } }, at }
+const modeName = (m) => document.querySelector(`#reco-modes button[data-mode="${m}"]`)?.textContent.trim() ?? m;
+
+function renderBatch() {
+  const b = reco.batch, running = b && b.token === reco.batchToken;
+  $("batch-run").textContent = running ? "■ 한 번에 검색 중지" : "⚡ 한 번에 검색";
+  $("batch-run").classList.toggle("running", !!running);
+  for (const btn of document.querySelectorAll("#reco-modes button[data-mode]")) {
+    const s = b?.st[btn.dataset.mode];
+    if (s) { btn.dataset.bs = s.s; btn.title = s.note ?? ""; } else { delete btn.dataset.bs; btn.title = ""; }
+  }
+  $("batch-list").innerHTML = BATCH_ALL.map((x) => `<label><input type="checkbox" data-batch="${x.mode}"
+    ${batchSel.has(x.mode) ? "checked" : ""}> ${modeName(x.mode)}</label>`).join("");
+  if (!b) { $("batch-note").textContent = `${batchSel.size}개 검색 · 주식과 코인을 동시에`; return; }
+  const v = Object.values(b.st), done = v.filter((x) => x.s === "done").length;
+  const fail = v.filter((x) => x.s === "fail" || x.s === "skip").length;
+  const runs = Object.entries(b.st).filter(([, x]) => x.s === "run").map(([m, x]) => `${modeName(m)} ${x.note ?? ""}`);
+  $("batch-note").textContent = running
+    ? `${done} / ${v.length} 완료${runs.length ? ` · ${runs.join(" · ")}` : ""}`
+    : `${b.stopped ? "중지됨" : "끝"} ${b.end.toLocaleTimeString("ko-KR")} · ${done}개 완료${fail ? ` · ${fail}개 못 함 (메뉴 ✗에 마우스)` : ""}`
+      + ` · ${Math.round((b.end - b.at) / 1000)}초`;
+}
+
+async function runBatch() {
+  if (reco.batch && reco.batch.token === reco.batchToken) { // 진행 중이면 중지
+    reco.batchToken = null;
+    reco.batch.stopped = true;
+    reco.batch.end = new Date();
+    for (const x of Object.values(reco.batch.st)) if (x.s === "wait" || x.s === "run") { x.s = "skip"; x.note = "중지됨"; }
+    renderBatch();
+    return;
+  }
+  const list = BATCH_ALL.filter((x) => batchSel.has(x.mode));
+  if (!list.length) { $("batch-note").textContent = "고른 검색이 없습니다 ('고르기')"; return; }
+  const token = {};
+  reco.batchToken = token;
+  reco.batch = { token, at: new Date(), st: Object.fromEntries(list.map((x) => [x.mode, { s: "wait" }])) };
+  if (reco.running && batchSel.has(reco.mode)) reco.running = null; // 같은 검색을 따로 돌리던 중이면 멈춤
+  const alive = () => reco.batchToken === token;
+  const show = (mode) => {
+    renderBatch();
+    if (reco.view === "reco" && reco.mode === mode && !reco.running) {
+      const s = reco.batch.st[mode];
+      renderReco();
+      $("reco-progress").textContent = s.s === "run" ? `한 번에 검색: ${s.note ?? "진행 중"}` : s.note ?? "";
+    }
+  };
+  renderBatch();
+  const lane = async (name) => {
+    for (const { mode } of list.filter((x) => x.lane === name)) {
+      if (!alive()) return;
+      const st = reco.batch.st[mode];
+      const why = cannotRun(mode);
+      if (why) { st.s = "skip"; st.note = why; show(mode); continue; }
+      st.s = "run"; st.note = "시작"; show(mode);
+      try {
+        const progress = (done, total, m) => {
+          if (!alive()) return;
+          st.note = m ? `${done + 1}/${total}` : `${total}개 완료`;
+          show(mode);
+        };
+        const result = await runMode(mode, progress, () => !alive(), (note) => { if (alive()) { st.note = note; show(mode); } });
+        if (!alive()) return;
+        if (result) { st.s = "done"; st.note = `기준 ${new Date().toLocaleTimeString("ko-KR")}${keepResult(mode, result)}`; }
+        else { st.s = "fail"; st.note = "결과 없음"; }
+      } catch (e) {
+        st.s = "fail"; st.note = `실패: ${e.message}`;
+      }
+      show(mode);
+    }
+  };
+  await Promise.all([lane("kr"), lane("coin")]);
+  if (!alive()) return;
+  reco.batchToken = null;
+  reco.batch.end = new Date();
+  renderBatch();
+}
+
+$("batch-run").addEventListener("click", runBatch);
+$("batch-list").addEventListener("change", (e) => {
+  const m = e.target.dataset?.batch;
+  if (!m) return;
+  e.target.checked ? batchSel.add(m) : batchSel.delete(m);
+  store.set("batchModes", [...batchSel]);
+  if (!reco.batch) renderBatch();
+});
+renderBatch();
 
 // 후보를 누르면 그 코인 차트로 이동 (상승 정렬은 1시간봉, 과매도 반등은 4시간봉으로)
 $("reco-result").addEventListener("click", (e) => {
