@@ -33,7 +33,8 @@ const Brief = (() => {
     if (c.length < 2) return null;
     const last = c.at(-1).close, prev = c.at(-2).close, w = c.at(-6)?.close;
     const chg = (a, b) => (unit === "bp" ? (a - b) * 100 : a / b - 1); // ^TNX 값은 % → 변화 ×100 = bp
-    return { last, d1: chg(last, prev), d5: w != null ? chg(last, w) : null, date: c.at(-1).date, time: d.time };
+    return { last, d1: chg(last, prev), d5: w != null ? chg(last, w) : null, date: c.at(-1).date, time: d.time,
+      spark: c.slice(-22).map((x) => x.close) }; // '오늘' 화면의 작은 그래프 (약 1개월)
   }
 
   async function run(onProgress, isCancelled) {

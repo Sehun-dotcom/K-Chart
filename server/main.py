@@ -173,7 +173,7 @@ async def kr_index(code: str = Query(..., pattern=r"^(KOSPI|KOSDAQ)$"),
 
 
 @app.get("/api/kr/idx")
-async def kr_idx(code: str = Query(..., pattern=r"^(FUT|KOSPI|KPI200)$"),
+async def kr_idx(code: str = Query(..., pattern=r"^(FUT|KOSPI|KOSDAQ|KPI200)$"),
                  kind: str = Query(..., pattern=r"^(integration|price|trend)$"),
                  size: int = Query(20, ge=1, le=60), bizdate: str = Query("", pattern=r"^([0-9]{8})?$"),
                  page: int = Query(1, ge=1, le=100)):

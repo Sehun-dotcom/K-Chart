@@ -27,6 +27,8 @@ const RECO_FIELDS = [
 const RECO_DEFAULTS = { ...Scan.DEFAULTS, ...KrFlow.DEFAULTS, ...Backtest.DEFAULTS };
 
 const MODE_DESC = {
+  today: "오늘: 한 장 요약. 지금 시장(코스피·코스닥 지수와 오늘 순매수, 외국인 현물·선물, 비트코인)은 '검색 시작'으로 새로 받고, "
+    + "밤사이 해외와 오늘의 후보는 각 검색의 마지막 결과를 모아 보여 줍니다. '한 번에 검색'을 하면 전부 새로 채워집니다.",
   intraday: "장중 수급: 외국인이 장 초반·장중·장 마감 중 언제 사고 팔았는지. PC 서버가 장중 5분마다 기록한 누적 값으로 흐름 그래프, 구간별 순매수, "
     + "매수↔매도 전환 시점과 그때 함께 움직인 것(선물·프로그램·달러/원·코스피)을 보여줍니다. '검색 시작' = 최신 기록 불러오기.",
   mkmap: "시장 지도: 국내 업종(네이버 79개) 상자 안에 종목 상자. 크기는 시가총액, 색은 오늘 등락 · 5일 등락 · 외국인+기관 5일 순매수(시가총액 대비) 중 고른 값. "
@@ -56,7 +58,7 @@ const PATTERN_UNIT_NAMES = { "1h": "1시간", "4h": "4시간", "1d": "일" };
 
 const reco = {
   view: "chart",
-  mode: store.get("recoMode", "rising"),
+  mode: store.get("recoMode", "today"),
   cfg: { ...RECO_DEFAULTS, ...store.get("recoCfg", {}) },
   krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
   intraDate: null, // 장중 수급: 고른 날짜 (없으면 최신)
@@ -68,7 +70,7 @@ const reco = {
 
 // 모드별 마지막 검색 결과를 기기에 저장한다 (새로고침·앱 재시작 뒤에도 그대로 보이게).
 // 검증(bt)은 받은 봉이 커서 저장하지 않는다. 성과 기록은 따로 저장된다.
-const SAVE_MODES = ["mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
+const SAVE_MODES = ["today", "mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
 for (const m of SAVE_MODES) {
   const r = store.get(`recoLast_${m}`, null);
   if (!r) continue;
@@ -115,6 +117,11 @@ function renderReco() {
   const mkt = reco.mode === "strise" || reco.mode === "krflow"
     ? MktFlow.box(() => { if (reco.view === "reco" && (reco.mode === "strise" || reco.mode === "krflow")) renderReco(); }) : "";
   const r = reco.last[reco.mode];
+  if (reco.mode === "today") { // 지금 시장은 이 모드 결과, 나머지는 다른 검색의 마지막 결과
+    $("reco-btc").innerHTML = "";
+    $("reco-result").innerHTML = Today.render(r, reco.last);
+    return;
+  }
   if (!r) {
     $("reco-btc").innerHTML = mkt;
     $("reco-result").innerHTML = reco.running ? "" : `<p class="dim">'검색 시작'을 누르면 조회합니다.</p>`;
@@ -372,15 +379,15 @@ function renderForm() {
 }
 
 // ---------- 조작 ----------
-$("reco-modes").addEventListener("click", (e) => {
-  const m = e.target.closest("button")?.dataset.mode;
+function goMode(m) {
   if (!m || m === reco.mode) return;
   reco.running = null; // 모드를 바꾸면 진행 중 검색은 멈춘다
   $("reco-progress").textContent = "";
   reco.mode = m;
   store.set("recoMode", m);
   renderReco();
-});
+}
+$("reco-modes").addEventListener("click", (e) => goMode(e.target.closest("button")?.dataset.mode));
 
 $("reco-form").addEventListener("change", (e) => {
   const k = e.target.name;
@@ -400,14 +407,16 @@ $("reco-form").addEventListener("click", (e) => {
 });
 
 // 한 모드 검색 ('검색 시작'과 '한 번에 검색' 공용). 결과 객체 또는 null
-const NO_COIN_LIST = ["krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"];
+const NO_COIN_LIST = ["today", "krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"];
 function cannotRun(mode) {
   if (!NO_COIN_LIST.includes(mode) && !state.markets.length) return "코인 목록을 아직 못 받았습니다";
   if (mode === "watch" && !state.favs.size) return "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요";
   return "";
 }
 async function runMode(mode, progress, cancelled, onNote) {
-  return mode === "intraday"
+  return mode === "today"
+    ? await Today.run(progress, cancelled)
+    : mode === "intraday"
     ? await Intraday.run(reco.intraDate, progress)
     : mode === "mkmap"
     ? await MarketMap.run(progress, cancelled)
@@ -470,7 +479,7 @@ $("reco-run").addEventListener("click", async () => {
 // 시장 지도는 국내 수급 결과(5일 등락·수급 색)를 쓰므로 국내 수급 뒤에 둔다. 검증은 오래 걸려 넣지 않는다.
 const BATCH_ALL = [
   { mode: "brief", lane: "kr" }, { mode: "krflow", lane: "kr" }, { mode: "strise", lane: "kr" },
-  { mode: "theme", lane: "kr" }, { mode: "mkmap", lane: "kr" },
+  { mode: "theme", lane: "kr" }, { mode: "mkmap", lane: "kr" }, { mode: "today", lane: "kr" },
   { mode: "watch", lane: "coin" }, { mode: "rising", lane: "coin" }, { mode: "oversold", lane: "coin" }, { mode: "pattern", lane: "coin" },
 ];
 let batchSel = new Set(store.get("batchModes", BATCH_ALL.map((b) => b.mode)));
@@ -515,6 +524,7 @@ async function runBatch() {
   const alive = () => reco.batchToken === token;
   const show = (mode) => {
     renderBatch();
+    if (reco.view === "reco" && reco.mode === "today" && mode !== "today" && !reco.running) renderReco(); // 오늘 화면은 다른 결과도 모음
     if (reco.view === "reco" && reco.mode === mode && !reco.running) {
       const s = reco.batch.st[mode];
       renderReco();
@@ -564,6 +574,8 @@ renderBatch();
 
 // 후보를 누르면 그 코인 차트로 이동 (상승 정렬은 1시간봉, 과매도 반등은 4시간봉으로)
 $("reco-result").addEventListener("click", (e) => {
+  const tm = e.target.closest("[data-tmode]"); // 오늘: 후보 카드 → 그 검색 화면
+  if (tm) { goMode(tm.dataset.tmode); return; }
   // 장중 수급: 날짜 고르기 → 그날 기록 불러오기
   const idt = e.target.closest("[data-intra-date]");
   if (idt) { reco.intraDate = idt.dataset.intraDate; $("reco-run").click(); return; }

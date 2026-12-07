@@ -692,6 +692,11 @@ const Api = (() => {
     }).filter((b) => b.open > 0).sort((a, b) => a.time - b.time).slice(-count);
   }
 
+  // 지수 오늘 투자자별 순매수 등 (네이버 integration: dealTrendInfo = 개인·외국인·기관 억원, 장중 잠정)
+  async function getKrIndexDeal(code) {
+    return get("kr/idx", { code, kind: "integration" });
+  }
+
   // 주식 봉에서 '마감된 봉만' (오늘 봉은 정규장 마감(15:30) 뒤 약 10분이 지나야 마감으로 본다)
   function krClosedOnly(bars, unit = "1d") {
     if (!bars.length) return bars;
@@ -743,5 +748,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, getKrIntraday, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, getKrIntraday, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, getKrIndexDeal, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();
