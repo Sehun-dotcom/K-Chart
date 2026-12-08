@@ -420,7 +420,8 @@ async def intraday_recorder():
                         log.info("intraday flow recorded %s", now.strftime("%H:%M"))
                 except Exception as e:  # 한 번 실패해도 다음 5분에 다시
                     log.warning("intraday record failed: %s", e)
-    asyncio.create_task(loop())
+    # 참조를 붙잡아 둔다 (참조가 없으면 파이썬이 도는 중인 작업을 치워 버릴 수 있다)
+    app.state.intraday_task = asyncio.create_task(loop())
 
 
 @app.get("/api/kr/intraday")

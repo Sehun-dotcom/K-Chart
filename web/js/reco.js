@@ -397,6 +397,25 @@ function goMode(m) {
 }
 $("reco-modes").addEventListener("click", (e) => goMode(e.target.closest("button")?.dataset.mode));
 
+// 장중 수급: 화면을 보고 있는 동안 1분마다 서버 기록을 다시 받는다 (서버는 5분마다 기록, 평일 08:55~15:45).
+// 지난 날짜를 골라 보고 있으면 건드리지 않는다. 처음 들어왔는데 결과가 없으면 바로 한 번 받는다.
+async function refreshIntraday() {
+  if (reco.view !== "reco" || reco.mode !== "intraday" || reco.running || document.hidden) return;
+  const today = Api.kstNow().toISOString().slice(0, 10).replace(/-/g, "");
+  if (reco.intraDate && reco.intraDate !== today) return;
+  const last = reco.last.intraday;
+  const d = Api.kstNow(), wd = d.getUTCDay(), m = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const recording = wd >= 1 && wd <= 5 && m >= 8 * 60 + 55 && m <= 15 * 60 + 50;
+  if (last && !recording) return;
+  try {
+    const r = await Intraday.run(reco.intraDate, () => {});
+    if (reco.mode !== "intraday" || reco.running) return;
+    reco.last.intraday = r;
+    renderReco();
+  } catch { /* 서버가 꺼져 있으면 다음에 다시 */ }
+}
+setInterval(refreshIntraday, 60 * 1000);
+
 $("reco-form").addEventListener("change", (e) => {
   const k = e.target.name;
   const v = Number(e.target.value);
