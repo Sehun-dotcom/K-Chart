@@ -616,3 +616,6 @@ body:not(.stock) .stock-only { display: none; }
   .tminis { grid-template-columns: repeat(2, 1fr); }
   .tcands { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* 장중 수급: 기록이 늦게 시작된 날 안내 */
+.brief-box.warn { border-left: 4px solid #d98a00; background: #fffaf0; }
