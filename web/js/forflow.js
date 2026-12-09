@@ -15,11 +15,18 @@ const ForFlow = (() => {
     const startedAt = new Date();
     const data = {};
     let n = 0;
+    const errors = {};
     for (const m of ["KOSPI", "KOSDAQ"]) {
-      data[m] = await Api.getInvestorDays(m, FROM, (msg) => onProgress(n++, 30, { korean_name: msg }));
+      try {
+        data[m] = await Api.getInvestorDays(m, FROM, (msg) => onProgress(n++, 30, { korean_name: msg }));
+      } catch (e) { // 한 시장이 안 돼도 다른 시장은 보여준다 (예: 코스닥 주소를 모르는 예전 서버)
+        if (m === "KOSPI") throw e;
+        data[m] = [];
+        errors[m] = /422/.test(e.message) ? "서버가 예전 코드입니다. run.bat 창을 닫고 다시 켜면 코스닥도 나옵니다" : e.message;
+      }
     }
     onProgress(30, 30, null);
-    return { mode: "forflow", data, excluded: {}, checked: data.KOSPI.length + data.KOSDAQ.length, startedAt, finishedAt: new Date() };
+    return { mode: "forflow", data, errors, excluded: {}, checked: data.KOSPI.length + data.KOSDAQ.length, startedAt, finishedAt: new Date() };
   }
 
   // ---------- 묶기 ----------
@@ -121,7 +128,8 @@ const ForFlow = (() => {
   function render(r, opts) {
     const mkt = opts.mkt in MK ? opts.mkt : "KOSPI";
     const all = r.data?.[mkt] ?? [];
-    if (!all.length) return `<p class="none">자료 없음</p>`;
+    const mkBtns = `<div class="ff-bar"><span class="intra-dates">${Object.entries(MK).map(([v, n]) => `<button data-ff-mkt="${v}" class="${v === mkt ? "on" : ""}">${n}</button>`).join("")}</span></div>`;
+    if (!all.length) return `${mkBtns}<p class="none">${MK[mkt]} 자료 없음</p>${r.errors?.[mkt] ? `<p class="dim">${r.errors[mkt]}</p>` : ""}`;
     const last = all.at(-1).date;
     const start = rangeStart(opts.range, last);
     const rows = all.filter((x) => x.date >= start);
