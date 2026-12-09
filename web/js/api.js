@@ -96,7 +96,7 @@ const Api = (() => {
         const pg = { page: String(params.page ?? 1), perPage: String(params.size ?? 20), pagination: "true" };
         if (params.kind === "masters") return [`${D}/futures/masters`, {}, h];
         if (params.kind === "futdays") return [`${D}/future/${params.code}/days`, pg, h];
-        return [`${D}/market_index/days`, { market: "KOSPI", ...pg }, h];
+        return [`${D}/market_index/days`, { market: params.kind === "kosdaqdays" ? "KOSDAQ" : "KOSPI", ...pg }, h];
       },
     }[path]?.() ?? [];
     if (!url) throw new Error(`알 수 없는 요청: ${path}`);
@@ -683,6 +683,46 @@ const Api = (() => {
   }
 
 
+  // 외국인 수급 화면용: 코스피/코스닥 일별 투자자별 순매수(억원)와 지수 종가 (다음, 100일씩). from(YYYY-MM-DD)부터
+  async function getInvestorDays(market, from, onStep) {
+    const num = (v) => typeof v === "number" ? v : Number(String(v ?? "").replace(/[,+]/g, "")) || 0;
+    const kind = market === "KOSDAQ" ? "kosdaqdays" : "kospidays";
+    const out = new Map();
+    for (let p = 1; p <= 40; p++) {
+      const rows = (await get("kr/daum", { kind, size: "100", page: String(p) })).data ?? [];
+      onStep?.(`${market === "KOSDAQ" ? "코스닥" : "코스피"} ${p}쪽`);
+      for (const r of rows) {
+        const d = String(r.date).slice(0, 10);
+        if (d >= from && !out.has(d)) out.set(d, { date: d, close: num(r.tradePrice),
+          foreign: num(r.foreignStraightPurchasePrice) / 1e8, inst: num(r.institutionStraightPurchasePrice) / 1e8,
+          ind: num(r.individualStraightPurchasePrice) / 1e8 });
+      }
+      if (!rows.length || String(rows.at(-1).date).slice(0, 10) < from) break;
+    }
+    return [...out.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+
+  // 외국인 선물 순매수(억원) 날짜별: 네이버 하루씩. 시장 수급 검증(2015년부터)과 같은 기기 저장(krFutFlow)을 같이 쓴다. 오늘은 잠정이라 저장 안 함
+  function futFlowCached(dates) {
+    const cache = JSON.parse(localStorage.getItem("krFutFlow") ?? "{}");
+    return { cache, missing: dates.filter((d) => d < kstNow().toISOString().slice(0, 10) && !cache[d]) };
+  }
+  async function fillFutFlow(dates, onStep, isCancelled) {
+    const num = (v) => typeof v === "number" ? v : Number(String(v ?? "").replace(/[,+]/g, "")) || 0;
+    const { cache, missing } = futFlowCached(dates);
+    const save = () => { try { localStorage.setItem("krFutFlow", JSON.stringify(cache)); } catch { /* 저장 공간 부족 */ } };
+    for (let i = 0; i < missing.length; i++) {
+      if (isCancelled?.()) break;
+      const d = missing[i];
+      const j = await get("kr/idx", { code: "FUT", kind: "trend", bizdate: d.replace(/-/g, "") });
+      cache[d] = [num(j.foreignValue), num(j.institutionalValue)];
+      onStep?.(i + 1, missing.length, d);
+      if (i % 50 === 49) save();
+    }
+    save();
+    return cache;
+  }
+
   async function getKrIndex(code, count) {
     const now = kstNow();
     const from = new Date(now.getTime() - Math.ceil(count * 1.5 + 10) * 86400 * 1000);
@@ -757,5 +797,5 @@ const Api = (() => {
   const barStartMs = (bar) => (bar.time - 9 * 3600) * 1000;
 
   return { getMarkets, getTickers, getCandles, getRecentCandles, getCandlesBefore, barStartMs, isNative, groupNote,
-    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, getKrIntraday, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, getKrIndexDeal, getKrCompany, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
+    getKrStocks, getKrTrend, getKrIndustries, getKrIndustryCodes, getKrIndustryStocks, getKrIntraday, isStock, searchKr, getKrBasic, krMarketOpen, STOCK_UNITS, getKrIndex, getKrIndexDeal, getKrCompany, krClosedOnly, krWeekly, kstNow, getUsDaily, getKrExport, getKrExportByCountry, getKrFinance, getMarketFlow, getMarketFlowHistory, getInvestorDays, futFlowCached, fillFutFlow, isStable, getYahooDaily, krSourceNow: (unit) => krSrc[unit] ?? "naver" };
 })();

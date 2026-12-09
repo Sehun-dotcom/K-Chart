@@ -619,3 +619,7 @@ body:not(.stock) .stock-only { display: none; }
 
 /* 장중 수급: 기록이 늦게 시작된 날 안내 */
 .brief-box.warn { border-left: 4px solid #d98a00; background: #fffaf0; }
+
+/* 외국인 수급 */
+.ff-bar { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.ff-bar .intra-dates { margin-bottom: 10px; }

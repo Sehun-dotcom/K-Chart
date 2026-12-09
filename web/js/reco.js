@@ -31,6 +31,8 @@ const MODE_DESC = {
     + "위에서 관심 종목을 누르거나 검색하세요. 숫자를 그림으로 보여 줄 뿐 판단은 하지 않습니다.",
   today: "오늘: 한 장 요약. 지금 시장(코스피·코스닥 지수와 오늘 순매수, 외국인 현물·선물, 비트코인)은 '검색 시작'으로 새로 받고, "
     + "밤사이 해외와 오늘의 후보는 각 검색의 마지막 결과를 모아 보여 줍니다. '한 번에 검색'을 하면 전부 새로 채워집니다.",
+  forflow: "외국인 수급: 2022년부터 지금까지 코스피·코스닥 외국인 순매수를 그래프 하나로. 막대 = 하루·한 주·한 달 순매수, 굵은 선 = 누적, 회색 = 지수. "
+    + "연도별 합계와 최근 흐름(5일·20일 합, 연속 일수)을 함께 봅니다. 다음 일별 확정치(오늘은 잠정), 약 5초.",
   intraday: "장중 수급: 외국인이 장 초반·장중·장 마감 중 언제 사고 팔았는지. PC 서버가 장중 5분마다 기록한 누적 값으로 흐름 그래프, 구간별 순매수, "
     + "매수↔매도 전환 시점과 그때 함께 움직인 것(선물·프로그램·달러/원·코스피)을 보여줍니다. '검색 시작' = 최신 기록 불러오기.",
   mkmap: "시장 지도: 국내 업종(네이버 79개) 상자 안에 종목 상자. 크기는 시가총액, 색은 오늘 등락 · 5일 등락 · 외국인+기관 5일 순매수(시가총액 대비) 중 고른 값. "
@@ -64,6 +66,7 @@ const reco = {
   cfg: { ...RECO_DEFAULTS, ...store.get("recoCfg", {}) },
   krOpen: null,  // 국내 수급: 펼쳐 본 종목 코드
   intraDate: null, // 장중 수급: 고른 날짜 (없으면 최신)
+  ff: { mkt: store.get("ffMkt", "KOSPI"), range: store.get("ffRange", "all"), unit: store.get("ffUnit", "w") }, // 외국인 수급: 시장·범위·묶음
   mapOpts: { mode: store.get("mapMode", "d1"), focus: null, open: null }, // 시장 지도: 색 기준, 크게 본 업종, 폰 목록에서 펼친 업종
   themeOpen: null, // 테마: 펼쳐 본 테마 이름
   co: { cur: null, range: store.get("coRange", "1y"), results: [] }, // 종목 분석: 고른 종목, 주가 기간, 검색 결과
@@ -73,7 +76,7 @@ const reco = {
 
 // 모드별 마지막 검색 결과를 기기에 저장한다 (새로고침·앱 재시작 뒤에도 그대로 보이게).
 // 검증(bt)은 받은 봉이 커서 저장하지 않는다. 성과 기록은 따로 저장된다.
-const SAVE_MODES = ["today", "company", "mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
+const SAVE_MODES = ["forflow", "today", "company", "mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
 for (const m of SAVE_MODES) {
   const r = store.get(`recoLast_${m}`, null);
   if (!r) continue;
@@ -136,7 +139,7 @@ function renderReco() {
     return;
   }
 
-  $("reco-btc").innerHTML = mkt + (["theme", "watch", "brief", "mkmap", "intraday"].includes(r.mode) ? "" : r.mode === "krflow"
+  $("reco-btc").innerHTML = mkt + (["theme", "watch", "brief", "mkmap", "intraday", "forflow"].includes(r.mode) ? "" : r.mode === "krflow"
     ? `<div class="btc">장 상태: <b>${r.marketStatus === "OPEN" ? "장중" : "장 마감"}</b>
         · 최근 날짜가 오늘이고 장중(또는 18시 전)이면 '잠정', 아니면 '확정'</div>`
     : `<div class="btc ${r.btc.warn ? "warn" : ""}">
@@ -149,6 +152,7 @@ function renderReco() {
   if (r.mode === "watch") { $("reco-result").innerHTML = head + watchTable(r.results); return; }
   if (r.mode === "brief") { $("reco-result").innerHTML = head + Brief.render(r); return; }
   if (r.mode === "intraday") { $("reco-result").innerHTML = head + Intraday.render(r); return; }
+  if (r.mode === "forflow") { $("reco-result").innerHTML = head + ForFlow.render(r, reco.ff); return; }
   if (r.mode === "mkmap") { $("reco-result").innerHTML = head + MarketMap.render(r, reco.mapOpts, reco.last.krflow?.stockStats); return; }
   if (r.mode === "theme") { $("reco-result").innerHTML = head + Themes.render(r, reco.themeOpen, () => { if (reco.view === "reco" && reco.mode === "theme") renderReco(); }); return; }
   if (r.mode === "krflow") {
@@ -397,6 +401,21 @@ function goMode(m) {
 }
 $("reco-modes").addEventListener("click", (e) => goMode(e.target.closest("button")?.dataset.mode));
 
+// 외국인 수급: 보는 범위의 외국인 선물(네이버 하루씩)을 받아 기기에 저장한 뒤 다시 그린다. 다시 누르면 멈춤
+let ffFutRun = null;
+async function loadFfFut() {
+  if (ffFutRun) { ffFutRun.stop = true; return; }
+  const r = reco.last.forflow; if (!r) return;
+  const tok = ffFutRun = { stop: false };
+  const dates = r.data.KOSPI.map((x) => x.date);
+  try {
+    await Api.fillFutFlow(dates, (i, n, d) => { const m = $("ff-fut-msg"); if (m) m.textContent = `${i} / ${n} (${d}) · 다시 누르면 멈춤`; },
+      () => tok.stop || reco.mode !== "forflow");
+  } catch (e) { const m = $("ff-fut-msg"); if (m) m.textContent = `실패: ${e.message}`; }
+  ffFutRun = null;
+  if (reco.mode === "forflow") renderReco();
+}
+
 // 장중 수급: 화면을 보고 있는 동안 1분마다 서버 기록을 다시 받는다 (서버는 5분마다 기록, 평일 08:55~15:45).
 // 지난 날짜를 골라 보고 있으면 건드리지 않는다. 처음 들어왔는데 결과가 없으면 바로 한 번 받는다.
 async function refreshIntraday() {
@@ -453,7 +472,7 @@ function coOpen(market, name, kr) {
   $("reco-run").click();
 }
 
-const NO_COIN_LIST = ["today", "company", "krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday"];
+const NO_COIN_LIST = ["today", "company", "krflow", "strise", "theme", "watch", "brief", "mkmap", "intraday", "forflow"];
 function cannotRun(mode) {
   if (!NO_COIN_LIST.includes(mode) && !state.markets.length) return "코인 목록을 아직 못 받았습니다";
   if (mode === "watch" && !state.favs.size) return "즐겨찾기(★)한 코인·주식이 없습니다. 왼쪽 목록에서 ★를 눌러 추가하세요";
@@ -464,6 +483,8 @@ async function runMode(mode, progress, cancelled, onNote) {
     ? await Company.run(coTarget(), marketName(coTarget()), progress)
     : mode === "today"
     ? await Today.run(progress, cancelled)
+    : mode === "forflow"
+    ? await ForFlow.run(progress)
     : mode === "intraday"
     ? await Intraday.run(reco.intraDate, progress)
     : mode === "mkmap"
@@ -650,6 +671,16 @@ $("reco-result").addEventListener("click", (e) => {
     rememberStock(market); setView("chart"); loadStocks(true); renderList(); loadChart();
     return;
   }
+  // 외국인 수급: 시장·범위·묶음 바꾸기 (받은 자료로 다시 그림), 선물 받기
+  const ffb = e.target.closest("[data-ff-mkt],[data-ff-range],[data-ff-unit]");
+  if (ffb) {
+    for (const [k, a] of [["mkt", "ffMkt"], ["range", "ffRange"], ["unit", "ffUnit"]]) {
+      const v = ffb.dataset[`ff${k[0].toUpperCase()}${k.slice(1)}`];
+      if (v) { reco.ff[k] = v; store.set(a, v); }
+    }
+    renderReco(); return;
+  }
+  if (e.target.closest("#ff-fut")) { loadFfFut(); return; }
   // 장중 수급: 날짜 고르기 → 그날 기록 불러오기
   const idt = e.target.closest("[data-intra-date]");
   if (idt) { reco.intraDate = idt.dataset.intraDate; $("reco-run").click(); return; }

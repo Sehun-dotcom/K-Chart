@@ -187,11 +187,11 @@ DAUM_HEADERS = {"Referer": "https://m.finance.daum.net/", "User-Agent": "Mozilla
 
 
 @app.get("/api/kr/daum")
-async def kr_daum(kind: str = Query(..., pattern=r"^(masters|futdays|kospidays)$"),
+async def kr_daum(kind: str = Query(..., pattern=r"^(masters|futdays|kospidays|kosdaqdays)$"),
                   code: str = Query("", pattern=r"^([A-Z0-9]{12})?$"), size: int = Query(20, ge=1, le=100),
                   page: int = Query(1, ge=1, le=200)):
     """다음 금융 (키 없음, 비공식). masters = 코스피200 선물 월물 목록, futdays = 월물 일별
-    (투자자별 순매수 계약·미결제약정), kospidays = 코스피 일별 (투자자별 순매수 원)."""
+    (투자자별 순매수 계약·미결제약정), kospidays/kosdaqdays = 코스피/코스닥 일별 (투자자별 순매수 원)."""
     if kind == "masters":
         path, params = "futures/masters", {}
     elif kind == "futdays":
@@ -199,7 +199,8 @@ async def kr_daum(kind: str = Query(..., pattern=r"^(masters|futdays|kospidays)$
             raise HTTPException(400, "code 필요")
         path, params = f"future/{code}/days", {"page": page, "perPage": size, "pagination": "true"}
     else:
-        path, params = "market_index/days", {"market": "KOSPI", "page": page, "perPage": size, "pagination": "true"}
+        path, params = "market_index/days", {"market": "KOSDAQ" if kind == "kosdaqdays" else "KOSPI",
+                                             "page": page, "perPage": size, "pagination": "true"}
     async with _naver_lock:
         for attempt in range(1, 4):
             try:
