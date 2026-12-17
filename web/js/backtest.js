@@ -25,6 +25,10 @@ const Backtest = (() => {
     stock: { holdNames: ["1일", "5일"], benchName: "지수", benchLen: 86400, htfUnit: "1w", htfLen: 7 * 86400,
       benchShort: "지수 상승", what: "종목" },
   };
+  // 일봉은 코인도 1일·5일 뒤로 본다
+  const holdNamesOf = (P, u) => (u === "1d" ? ["1일", "5일"] : P.holdNames);
+  // 상위 봉이 없는 경우: 자기 자신이 상위 봉이거나, 코인 일봉 (상위 봉 4시간보다 큼)
+  const noHtf = (a, u) => u === PROFILES[a].htfUnit || (a === "coin" && u === "1d");
   const MIN_N = 20; // 이보다 적으면 '표본 적음'
 
   const KINDS = [
@@ -35,6 +39,9 @@ const Backtest = (() => {
     { kind: "rsi2", side: "buy", name: "▲ RSI(2) 눌림 (코너스)", cand: true },
     { kind: "donchian", side: "buy", name: "▲ 20봉 돌파 (터틀)", cand: true },
     { kind: "combo", side: "buy", name: "★ 돌파 정렬 (조합, 차트 후보)" },
+    // 상승 다이버전스 (추천 탭·분석 도구와 같은 조건): Ind.divSignals. 다이버전스는 저점이라 '고점 돌파' 조건은 붙이지 않는다
+    { kind: "bullDiv", side: "buy", name: "▲ 상승 다이버전스 (저점 확정 뒤)", skip: ["brk"] },
+    { kind: "bullDivEarly", side: "buy", name: "▲ 상승 다이버전스 (미확정, 저점 다음 봉)", skip: ["brk"] },
     { kind: "trendOut", side: "sell", name: "▼ 추세 이탈" },
     { kind: "overheat", side: "sell", name: "▼ 과열 꺾임" },
   ];
@@ -113,20 +120,22 @@ const Backtest = (() => {
 
     const want = units.slice();
     // 15분·1시간 검증의 '4시간 상승 정렬' 필터와 BTC 추세에 쓸 4시간봉: 같은 기간 + 앞쪽 여유
-    const maxHours = Math.max(...want.map((u) => (cfg.btBars * UNIT_SEC[u]) / 3600));
-    const need4h = Math.max(want.includes("4h") ? cfg.btBars : 0, Math.ceil(maxHours / 4) + 120);
-    const fetchUnits = [...new Set([...want, "4h"])];
-    const count = (u) => (u === "4h" ? need4h : cfg.btBars);
+    // 일봉은 상위 봉 필터가 없으므로 BTC 4시간봉만 일봉 기간만큼 길게 받는다 (BTC 추세용)
+    const need4hFor = (list) => (list.length ? Math.max(list.includes("4h") ? cfg.btBars : 0,
+      Math.ceil(Math.max(...list.map((u) => (cfg.btBars * UNIT_SEC[u]) / 3600)) / 4) + 120) : 0);
+    const coin4h = need4hFor(want.filter((u) => u !== "1d")), btc4h = need4hFor(want);
+    const unitsFor = (market) => [...new Set([...want, ...(coin4h || market === "KRW-BTC" ? ["4h"] : [])])];
+    const count = (market, u) => (u !== "4h" ? cfg.btBars : market === "KRW-BTC" ? btc4h : coin4h);
 
     const coins = [];
-    const steps = top.length * fetchUnits.length;
+    const steps = top.reduce((a, m) => a + unitsFor(m).length, 0);
     let step = 0;
     for (const market of top) {
       const bars = {};
-      for (const u of fetchUnits) {
+      for (const u of unitsFor(market)) {
         if (isCancelled()) return null;
         onProgress(step++, steps, { korean_name: `${names.get(market) ?? market} ${UNIT_NAMES[u]}봉` });
-        try { bars[u] = await Api.getCandles(market, u, count(u)); } catch { bars[u] = []; }
+        try { bars[u] = await Api.getCandles(market, u, count(market, u)); } catch { bars[u] = []; }
       }
       coins.push({ market, name: names.get(market) ?? market, bars });
     }
@@ -135,7 +144,9 @@ const Backtest = (() => {
     return {
       key: keyOf(cfg), asset: "coin",
       units: want, at: new Date(),
-      coins: coins.filter((c) => c.market !== "KRW-BTC" || btcInTop),
+      // BTC 4시간봉은 추세용으로 더 길 수 있으므로, 신호를 볼 때는 다른 코인과 같은 기간만 쓴다
+      coins: coins.filter((c) => c.market !== "KRW-BTC" || btcInTop)
+        .map((c) => (c === btc && btc4h > coin4h ? { ...c, bars: { ...c.bars, "4h": coin4h ? c.bars["4h"].slice(-coin4h) : [] } } : c)),
       btc: btc.bars,
     };
   }
@@ -186,15 +197,16 @@ const Backtest = (() => {
         if (!bars || bars.length < 120) continue;
         const n = bars.length, lastClosed = n - 2;
         from = Math.min(from, bars[0].time); to = Math.max(to, bars[lastClosed].time);
-        const htf = u !== P.htfUnit && coin.bars[P.htfUnit]?.length ? trendState(coin.bars[P.htfUnit]) : null;
+        const htf = !noHtf(d.asset, u) && coin.bars[P.htfUnit]?.length ? trendState(coin.bars[P.htfUnit]) : null;
         const bt = d.asset === "coin" ? btcTrend : idxTrend[coin.kr];
         const btcBars = d.asset === "coin" ? d.btc[u] ?? [] : coin.bench ?? [];
         const btcIdx = new Map(btcBars.map((b, i) => [b.time, i]));
         const vols = bars.map((b) => b.volume);
         // 돌파 정렬: 차트와 같은 계산 (시장 = BTC 4시간 / 지수 일봉, 상위 봉 = 4시간 / 주봉, 상위 봉이 자기 자신이면 해당 없음)
         const combo = Api.isStable(coin.market) ? [] : Ind.comboBreakout(bars, { unitLen: len, mkt: bt ? { bars: bt.bars, len: P.benchLen } : null,
-          htf: htf ? { bars: htf.bars, len: P.htfLen } : (u === P.htfUnit ? null : undefined) }, { volBoost: cfg.volBoost, zoneRoomPct: cfg.zoneRoomPct });
-        for (const s of [...Ind.signals(bars), ...Ind.candidateSignals(bars), ...combo]) {
+          htf: htf ? { bars: htf.bars, len: P.htfLen } : (noHtf(d.asset, u) ? null : undefined) }, { volBoost: cfg.volBoost, zoneRoomPct: cfg.zoneRoomPct });
+        for (const s of [...Ind.signals(bars), ...Ind.candidateSignals(bars), ...combo,
+          ...(Api.isStable(coin.market) ? [] : Ind.divSignals(bars, state.swingN, Scan.divOpt(cfg)))]) {
           const e = s.i + 1;
           if (e + h1 - 1 > lastClosed) continue; // 4시간 결과도 아직 안 나온 신호
           const endSec = bars[s.i].time + len;  // 신호 봉이 마감된 시각
@@ -264,7 +276,7 @@ const Backtest = (() => {
     if (kindDef.side === "buy") {
       const u = all[0]?.unit ?? "";
       // 돌파 정렬은 시장·상위 봉·거래량·돌파·매물대를 이미 담고 있어 나머지(시장 수급) 조건만 붙인다
-      const fs = FILTERS.filter((f) => (f.id !== "htf" || u !== P.htfUnit) && (!f.only || f.only === curAsset())
+      const fs = FILTERS.filter((f) => (f.id !== "htf" || !noHtf(curAsset(), u)) && !kindDef.skip?.includes(f.id) && (!f.only || f.only === curAsset())
         && (kindDef.kind !== "combo" || f.extra));
       for (const f of fs) rows.push(row(`+ ${nameOf(f)}`, all.filter((t) => t.f[f.id] === true), f));
       const core = fs.filter((f) => !f.extra);
@@ -301,7 +313,7 @@ const Backtest = (() => {
     const pick = ["coin", "stock", "mkt"].map((a) => `<label><input type="radio" name="bt-asset" data-btasset="${a}" ${asset === a ? "checked" : ""}>
       ${{ coin: "코인", stock: "주식", mkt: "시장 수급 (외국인 현물·선물)" }[a]}</label>`).join("");
     const unitsHtml = asset === "mkt" ? `<span>코스피 지수 · 일 단위</span>` : asset === "stock" ? `<span>봉: 일봉 <small class="dim">(분봉은 약 1주일치뿐이라 제외)</small></span>`
-      : `<span>봉: ${["15m", "1h", "4h"].map((u) => `<label><input type="checkbox" data-btunit="${u}" ${units.includes(u) ? "checked" : ""}> ${UNIT_NAMES[u]}</label>`).join("")}</span>`;
+      : `<span>봉: ${["15m", "1h", "4h", "1d"].map((u) => `<label><input type="checkbox" data-btunit="${u}" ${units.includes(u) ? "checked" : ""}> ${UNIT_NAMES[u]}</label>`).join("")}</span>`;
     return `<div class="bt-units">검증 대상: ${pick} · ${unitsHtml}
       <small class="dim">대상·봉을 바꾸면 '검색 시작'으로 다시 받아야 합니다</small></div>`;
   }
@@ -324,14 +336,15 @@ const Backtest = (() => {
     for (const u of Object.keys(result.units)) {
       const ur = result.units[u];
       const [h1, h2] = HOLD[u];
+      const HN = holdNamesOf(P, u);
       if (!ur.trades.length) { html += `<h4 class="kr-h">${UNIT_NAMES[u]}봉</h4><p class="dim">신호 없음</p>`; continue; }
       const days = Math.round((ur.to - ur.from) / 86400);
       html += `<h4 class="kr-h">${UNIT_NAMES[u]}봉 · ${dayTextY(ur.from)} ~ ${dayTextY(ur.to)} (${days}일) · 신호 ${ur.trades.length}개
         <small class="dim">앞/뒤 절반 기준 ${u === "1d" ? dayTextY(ur.mid) : barTime(ur.mid, u)}</small></h4>
         <table class="reco-table bt-table"><thead>
         <tr><th rowspan="2">규칙 / 붙인 조건</th><th rowspan="2">신호</th>
-          <th colspan="2">${P.holdNames[0]} 뒤 (${h1}봉)</th><th colspan="4">${P.holdNames[1]} 뒤 (${h2}봉)</th>
-          <th colspan="2">${P.holdNames[1]} 평균: 앞 / 뒤 절반</th><th rowspan="2">판정</th></tr>
+          <th colspan="2">${HN[0]} 뒤 (${h1}봉)</th><th colspan="4">${HN[1]} 뒤 (${h2}봉)</th>
+          <th colspan="2">${HN[1]} 평균: 앞 / 뒤 절반</th><th rowspan="2">판정</th></tr>
         <tr><th>평균</th><th>맞은 비율</th><th>평균</th><th>맞은 비율</th><th>${P.benchName} 대비</th><th>최대↑ / ↓</th><th>앞</th><th>뒤</th></tr>
         </thead><tbody>`;
       for (const kd of KINDS) {
@@ -341,7 +354,7 @@ const Backtest = (() => {
           const title = row.filter?.desc ? descOf(row.filter, cfg) : "";
           html += `<tr class="nohover ${row.filter ? "bt-f" : "bt-base"}" title="${esc(title)}">
             <td>${row.filter ? esc(row.name) : `<b>${row.name}</b>${kd.side === "sell" ? "<small>내리면 맞음</small>" : ""}`}</td>
-            <td class="num">${row.b.n}${row.a.n !== row.b.n ? `<small>${P.holdNames[0]} ${row.a.n}</small>` : ""}</td>
+            <td class="num">${row.b.n}${row.a.n !== row.b.n ? `<small>${HN[0]} ${row.a.n}</small>` : ""}</td>
             <td class="num">${pc(row.a.avg)}</td><td class="num">${winCell(row.a)}</td>
             <td class="num">${pc(row.b.avg)}</td><td class="num">${winCell(row.b)}</td>
             <td class="num">${pc(row.b.vsBtc)}</td><td class="num">${pc(row.b.maxUp)} / ${pc(row.b.maxDown)}</td>
@@ -352,7 +365,7 @@ const Backtest = (() => {
         const recent = base.list.slice(-12).reverse();
         if (recent.length) {
           html += `<tr class="nohover bt-detail"><td colspan="11"><details><summary>${kd.name} 최근 신호 ${recent.length}개 보기</summary>
-            <table class="reco-table"><thead><tr><th>신호 봉</th><th>${P.what}</th><th>진입가 (다음 봉 시가)</th><th>${P.holdNames[0]} 뒤</th><th>${P.holdNames[1]} 뒤</th>
+            <table class="reco-table"><thead><tr><th>신호 봉</th><th>${P.what}</th><th>진입가 (다음 봉 시가)</th><th>${HN[0]} 뒤</th><th>${HN[1]} 뒤</th>
               <th>${P.benchShort}</th></tr></thead><tbody>
             ${recent.map((t) => `<tr data-market="${t.market}" data-unit="${t.unit}"${t.kr ? ` data-kr-name="${esc(t.name)}" data-kr-market="${t.kr}"` : ""}>
               <td class="num">${u === "1d" ? dayText(t.t) : barTime(t.t, u)}</td><td><b>${esc(t.name)}</b><small>${t.market.slice(4)}</small></td>
@@ -365,7 +378,7 @@ const Backtest = (() => {
       html += `</tbody></table>`;
     }
     html += `<p class="dim">평균·맞은 비율은 비용을 뺀 값 (매도 후보는 내리면 +). ${P.benchName} 대비 = 같은 구간 ${result.asset === "stock" ? "그 종목 시장 지수(코스피·코스닥)" : "BTC"} 수익률과의 차이.
-      '판정'은 기간을 앞·뒤 절반으로 나눠 <b>두 구간 모두</b> ${P.holdNames[1]} 평균이 기본 규칙보다 나을 때만 개선으로 봅니다 (한쪽만 좋으면 우연일 수 있음).
+      '판정'은 기간을 앞·뒤 절반으로 나눠 <b>두 구간 모두</b> 긴 쪽(24시간 또는 5일) 평균이 기본 규칙보다 나을 때만 개선으로 봅니다 (한쪽만 좋으면 우연일 수 있음).
       줄에 마우스를 올리면 조건 내용이 보입니다. 과거 결과는 앞으로를 보장하지 않습니다.</p>`;
     el.innerHTML = html;
   }
@@ -395,7 +408,7 @@ const Backtest = (() => {
     const set = new Set(units);
     if (e.target.checked) set.add(u); else set.delete(u);
     if (!set.size) { e.target.checked = true; return; } // 하나는 남긴다
-    units = ["15m", "1h", "4h"].filter((x) => set.has(x));
+    units = ["15m", "1h", "4h", "1d"].filter((x) => set.has(x));
     store.set("btUnits", units);
   });
 

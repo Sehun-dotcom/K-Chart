@@ -14,6 +14,9 @@ const Scan = (() => {
     osLow: 25,         // 과매도 반등: 4시간 RSI 하한
     osHigh: 30,        // 과매도 반등: 4시간 RSI 상한
     patternMaxAgo: 10, // 차트 패턴: 이 봉 수보다 오래전에 돌파한 패턴은 목록에서 뺀다
+    divMaxAgo: Ind.DIV_DEFAULTS.maxAgo,  // 상승 다이버전스: 뒤 저점이 이 봉 수 안
+    divRsiMax: Ind.DIV_DEFAULTS.rsiMax,  // 상승 다이버전스: 앞 저점 RSI 상한
+    divMaxGap: Ind.DIV_DEFAULTS.maxGap,  // 상승 다이버전스: 두 저점 간격 상한 (봉)
     stMinValueEok: 50, // 주식 정렬: 최근 20일 평균 거래대금 하한 (억 원)
     stRsiMax: 70,      // 주식 정렬: 일봉 RSI 이 값 이상 제외 (추격 방지)
     stMaxGapPct: 10,   // 주식 정렬: 일봉 종가가 MA20보다 이 % 넘게 위면 제외 (추격 방지)
@@ -124,6 +127,11 @@ const Scan = (() => {
       return r && { mode, ...r, excluded, btc, checked: targets.length, startedAt, finishedAt: new Date() };
     }
 
+    if (mode === "div") {
+      const r = await runDiv(cfg, targets.filter((m) => !Api.isStable(m.market)), value, onProgress, isCancelled, addEx);
+      return r && { mode, ...r, excluded, btc, startedAt, finishedAt: new Date() };
+    }
+
     const units = mode === "rising" ? UNITS : ["4h"];
     const results = [];
     for (let i = 0; i < targets.length; i++) {
@@ -184,6 +192,30 @@ const Scan = (() => {
     const near = (r) => r.pattern.breakout?.ago ?? r.pattern.remain ?? 999;
     results.sort((a, b) => a.rank - b.rank || near(a) - near(b) || b.value24h - a.value24h);
     return { results };
+  }
+
+  // 상승 다이버전스 검색: 코인마다 4시간·일봉에서 가장 최근 1개씩 (Ind.bullDivergence, 마감 봉만). 최근 저점 순.
+  const divOpt = (cfg) => ({ maxAgo: cfg.divMaxAgo, rsiMax: cfg.divRsiMax, maxGap: cfg.divMaxGap });
+  async function runDiv(cfg, targets, value, onProgress, isCancelled, addEx) {
+    const results = [];
+    for (let i = 0; i < targets.length; i++) {
+      if (isCancelled()) return null;
+      const m = targets[i];
+      onProgress(i, targets.length, m);
+      for (const u of ["4h", "1d"]) {
+        try {
+          const bars = (await Api.getRecentCandles(m.market, u, 200)).slice(0, -1);
+          const d = Ind.bullDivergence(bars, cfg.swingN, divOpt(cfg));
+          if (d.type) results.push({ market: m.market, name: m.korean_name, unit: u, div: d,
+            price: value.get(m.market).price, value24h: value.get(m.market).value24h });
+        } catch (e) {
+          addEx("조회 실패");
+        }
+      }
+    }
+    onProgress(targets.length, targets.length, null);
+    results.sort((a, b) => a.div.ago - b.div.ago || b.value24h - a.value24h);
+    return { results, checked: targets.length };
   }
 
   // ---------- 주식 정렬 (국내주식, 일봉·주봉) ----------
@@ -279,5 +311,5 @@ const Scan = (() => {
       startedAt, finishedAt: new Date() };
   }
 
-  return { DEFAULTS, run, runStock };
+  return { DEFAULTS, divOpt, run, runStock };
 })();

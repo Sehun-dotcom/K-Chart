@@ -640,6 +640,86 @@ const Ind = (() => {
     return { type: null, reason: `규칙에 맞는 후보 없음 (가장 최근 후보: ${first.reason})` };
   }
 
-  return { rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, candidateSignals, trendState, lastClosedBefore, comboBreakout, atr, breakout, lineAt, classifyPattern, chartPattern,
+  // 상승 다이버전스 (일반형): 가격 저점은 낮아졌는데 그때 RSI 저점은 높아짐.
+  //  - 저점 = 스윙 저점 (좌우 n봉). 앞 저점은 확정된 것만, 뒤 저점은 미확정도 보고 표시한다
+  //  - 그때 RSI = 저점 봉 앞뒤 2봉 안의 가장 낮은 RSI (꼬리 저점과 종가 저점이 한두 봉 어긋나는 경우)
+  //  - 앞 저점 RSI ≤ rsiMax, 두 저점 간격 ≤ maxGap봉, 두 저점 사이에 뒤 저점보다 낮은 봉이 없음
+  //  - 뒤 저점이 maxAgo봉 안, 그 뒤 종가가 뒤 저점 아래로 마감하지 않음 (마감하면 무효)
+  // bars는 마감된 봉만 넘긴다. 가장 최근 1개.
+  const DIV_DEFAULTS = { rsiMax: 40, maxGap: 60, maxAgo: 10 };
+
+  function divFrom(bars, i1, i2, opt = {}, rsis = rsi(bars.map((b) => b.close), 14)) {
+    const { rsiMax, maxGap } = { ...DIV_DEFAULTS, ...opt };
+    const last = bars.length - 1;
+    const rsiLow = (i) => {
+      let k = null;
+      for (let j = Math.max(0, i - 2); j <= Math.min(last, i + 2); j++) {
+        if (rsis[j] != null && (k == null || rsis[j] < rsis[k])) k = j;
+      }
+      return k == null ? null : { i: k, v: rsis[k] };
+    };
+    const a = { i: i1, p: bars[i1].low, rsi: rsiLow(i1) }, b = { i: i2, p: bars[i2].low, rsi: rsiLow(i2) };
+    const r = { type: null, a, b, gap: i2 - i1, ago: last - i2, invalid: b.p };
+    if (i1 >= i2) return { ...r, reason: "앞 저점이 뒤 저점보다 왼쪽이어야 함" };
+    if (!a.rsi || !b.rsi) return { ...r, reason: "RSI를 계산할 봉 부족" };
+    if (b.p >= a.p) return { ...r, reason: "가격 저점이 낮아지지 않음" };
+    if (b.rsi.v <= a.rsi.v) return { ...r, reason: "RSI 저점이 높아지지 않음" };
+    if (a.rsi.v > rsiMax) return { ...r, reason: `앞 저점 RSI가 ${rsiMax}보다 높음` };
+    if (i2 - i1 > maxGap) return { ...r, reason: `두 저점 간격이 ${maxGap}봉보다 김` };
+    for (let i = i1 + 1; i < i2; i++) if (bars[i].low < b.p) return { ...r, reason: "두 저점 사이에 더 낮은 봉이 있음" };
+    for (let i = i2 + 1; i <= last; i++) if (bars[i].close < b.p) return { ...r, reason: "뒤 저점 아래로 마감해 무효" };
+    return { ...r, type: "bullDiv" };
+  }
+
+  function bullDivergence(bars, n = 5, opt = {}) {
+    const { maxGap, maxAgo } = { ...DIV_DEFAULTS, ...opt };
+    const last = bars.length - 1;
+    const rsis = rsi(bars.map((b) => b.close), 14);
+    const lows = swings(bars, n).filter((s) => s.type === "L");
+    for (let k = lows.length - 1; k > 0 && last - lows[k].i <= maxAgo; k--) {
+      for (let m = k - 1; m >= 0 && lows[k].i - lows[m].i <= maxGap; m--) {
+        if (lows[m].i < 30) break; // RSI 초반 값은 부정확
+        const r = divFrom(bars, lows[m].i, lows[k].i, opt, rsis);
+        if (r.type) return { ...r, confirmed: lows[k].confirmed };
+      }
+    }
+    return { type: null, reason: `최근 ${maxAgo}봉 안에 조건에 맞는 저점 쌍이 없음` };
+  }
+
+  // 검증용: 과거의 상승 다이버전스를 '그때 알 수 있었던 시점'의 신호로 바꾼다. (뒷날 봉은 쓰지 않는다)
+  //  - bullDiv: 뒤 저점이 확정된 봉 (저점 + n봉)
+  //  - bullDivEarly: 저점 다음 봉 마감 = 추천 탭에 '미확정'으로 처음 보이는 때 (나중에 더 낮아져 사라진 것도 포함)
+  function divSignals(bars, n = 5, opt = {}, cooldown = 10) {
+    const { maxGap } = { ...DIV_DEFAULTS, ...opt };
+    const rsis = rsi(bars.map((b) => b.close), 14);
+    const lows = swings(bars, n).filter((s) => s.type === "L" && s.confirmed).map((s) => s.i);
+    const out = [];
+    for (const [kind, name, right] of [["bullDiv", "상승 다이버전스 (확정)", n], ["bullDivEarly", "상승 다이버전스 (미확정)", 1]]) {
+      let lastAt = -Infinity;
+      for (let i = 30 + right; i <= bars.length - 2; i++) {
+        const i2 = i - right;
+        if (i - lastAt < cooldown) continue;
+        let low = i2 >= n;
+        for (let k = 1; k <= n && low; k++) if (bars[i2 - k].low <= bars[i2].low) low = false;
+        for (let k = 1; k <= right && low; k++) if (bars[i2 + k].low < bars[i2].low) low = false;
+        if (!low) continue;
+        const seen = bars.slice(0, i + 1);
+        for (let m = lows.length - 1; m >= 0; m--) {
+          const i1 = lows[m];
+          if (i1 + n > i || i1 >= i2) continue; // 그때 아직 확정되지 않은 앞 저점
+          if (i1 < 30 || i2 - i1 > maxGap) break;
+          const d = divFrom(seen, i1, i2, opt, rsis);
+          if (!d.type) continue;
+          out.push({ i, side: "buy", kind, name, price: bars[i].close, div: d,
+            reason: `저점 ${d.a.p} → ${d.b.p}, RSI ${d.a.rsi.v.toFixed(1)} → ${d.b.rsi.v.toFixed(1)}` });
+          lastAt = i;
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  return { DIV_DEFAULTS, divFrom, bullDivergence, divSignals, rsi, sma, vwma, volumeZones, slope, volumeRatio, swings, signals, candidateSignals, trendState, lastClosedBefore, comboBreakout, atr, breakout, lineAt, classifyPattern, chartPattern,
     abcFrom, abc, altSwings, ELLIOTT_LABELS, elliottFrom, elliott };
 })();

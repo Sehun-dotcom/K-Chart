@@ -136,7 +136,7 @@ const Today = (() => {
       <span class="tc-lbl">${title}</span>
       ${r ? `<span class="tc-num">${big}<small>${unit}</small></span><span class="tc-sub">${sub || "&nbsp;"}</span>
         <small class="dim">${ago(r.finishedAt)}</small>` : `<span class="tc-sub dim">아직 검색 안 함</span>`}</button>`;
-    const w = last.watch, ri = last.rising, os = last.oversold, pa = last.pattern, st = last.strise, kf = last.krflow, th = last.theme, mm = last.mkmap;
+    const w = last.watch, ri = last.rising, os = last.oversold, pa = last.pattern, dv = last.div, st = last.strise, kf = last.krflow, th = last.theme, mm = last.mkmap;
     const strong = th ? th.results.filter((t) => t.usState === "강함" || (!t.us && t.krState === "강함")) : [];
     const topSec = mm ? mm.sectors.slice(0, 30).slice().sort((a, b) => b.d1 - a.d1).slice(0, 3) : [];
     return `<div class="tcands">
@@ -149,6 +149,7 @@ const Today = (() => {
       ${card("rising", "코인 상승 정렬", ri, ri?.results.length ?? 0, "개", ri && names(ri.results))}
       ${card("oversold", "코인 과매도 반등", os, os?.results.length ?? 0, "개", os && names(os.results))}
       ${card("pattern", "코인 차트 패턴", pa, pa?.results.length ?? 0, "개", pa && names(pa.results, (x) => `${x.name} ${x.pattern.name}`))}
+      ${card("div", "코인 상승 다이버전스", dv, dv?.results.length ?? 0, "개", dv && names(dv.results, (x) => `${x.name} ${x.unit === "1d" ? "일봉" : "4시간"}`))}
     </div>`;
   }
 

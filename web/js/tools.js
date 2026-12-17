@@ -10,6 +10,7 @@ const TOOL_DEFS = [
   { id: "pattern", group: "ana", name: "차트 패턴", desc: "삼각형·웨지·플래그·박스 중 가장 최근 패턴 1개 (추세선 2개 + 돌파/무효/목표가)" },
   { id: "abc", group: "ana", name: "ABC", desc: "최근 스윙 세 점 A·B·C와 목표가 (AB와 같은 길이 1.0, 1.618), 무효 가격 = A" },
   { id: "elliott", group: "ana", name: "엘리어트 파동", desc: "기본 규칙 3개를 지키는 가장 최근 1-5파와 뒤따르는 A-B-C" },
+  { id: "div", group: "ana", name: "상승 다이버전스", desc: "가격 저점은 낮아졌는데 RSI 저점은 높아진 가장 최근 저점 2개" },
   { id: "fib", group: "draw", name: "피보나치 되돌림", desc: "가장 최근 스윙 고점↔저점 구간의 38.2 / 50 / 61.8% 되돌림 가격 (두 점을 눌러 직접 찍기 가능)" },
   { id: "rr", group: "draw", name: "손익비", desc: "진입·손절·목표 세 가격을 눌러 위험 %, 기대 %, 손익비, 그 뒤 어느 쪽에 먼저 닿았는지", plain: true },
   { id: "ruler", group: "draw", name: "자 (몇 % 움직였나)", desc: "가격 칸을 두 번 눌러 두 점 사이 변화율·가격 차이·봉 수·시간을 잰다", plain: true },
@@ -17,7 +18,7 @@ const TOOL_DEFS = [
 
 const Tools = (() => {
   const COLORS = { support: "#1e5bd8", resistance: "#d92b2b", manual: "#3a3f47",
-    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a", abc: "#6b4fd8", wave: "#0e7c86", fib: "#c26a00" };
+    breakout: "#b07800", invalid: "#66707c", target: "#1f7a3a", abc: "#6b4fd8", wave: "#0e7c86", fib: "#c26a00", div: "#a0306e" };
   const FIB_RATIOS = [0.382, 0.5, 0.618];
   const FIB_LOOKBACK = 200; // 피보나치 자동 구간은 최근 이 봉 수 안의 스윙에서만 (가장 최근 구조)
   const MEASURE_TOOLS = ["ruler", "fib"]; // 두 번 눌러 두 점을 찍는 도구
@@ -50,10 +51,11 @@ const Tools = (() => {
   // ---------- 계산 ----------
   function compute() {
     indexOf = new Map(state.bars.map((b, i) => [b.time, i]));
-    model = { lines: [], points: [], levels: [], handles: [], info: null, pattern: null, abc: null, wave: null };
+    model = { lines: [], points: [], levels: [], handles: [], info: null, pattern: null, abc: null, wave: null, div: null };
     if (state.tool === "pattern" && state.bars.length >= 10) return computePattern();
     if (state.tool === "abc" && state.bars.length >= 10) return computeAbc();
     if (state.tool === "elliott" && state.bars.length >= 10) return computeElliott();
+    if (state.tool === "div" && state.bars.length >= 10) return computeDiv();
     if (state.tool === "ruler") return computeRuler();
     if (state.tool === "fib") return computeFib();
     if (state.tool === "rr") return computeRR();
@@ -177,6 +179,31 @@ const Tools = (() => {
       model.levels.push({ p: nx.invalid, kind: "invalid" });
       model.levelFrom = nx.from;
     }
+  }
+
+  // 상승 다이버전스: 가장 최근 저점 2개 (Ind.bullDivergence, 마감 봉만). 가격 칸과 RSI 칸에 선 하나씩.
+  // 점을 끌면 그 봉의 저가에 붙고 조건을 다시 확인한다. 조건값은 추천 탭과 같은 설정.
+  function computeDiv() {
+    const bars = state.bars.slice(0, -1);
+    const opt = Scan.divOpt({ ...Scan.DEFAULTS, ...store.get("recoCfg", {}) });
+    const ov = (overrides.get(key()) ?? {}).div;
+    let res;
+    if (ov) {
+      const ia = at(ov.a), ib = at(ov.b);
+      res = ia == null || ib == null ? { type: null, reason: "점이 불러온 봉 범위 밖" }
+        : Ind.divFrom(bars, Math.min(ia, bars.length - 1), Math.min(ib, bars.length - 1), opt);
+      res.confirmed = res.ago >= state.swingN;
+    } else res = Ind.bullDivergence(bars, state.swingN, opt);
+    model.div = { ...res, edited: !!ov };
+    if (!res.a) return;
+    for (const id of ["a", "b"]) {
+      const q = { t: bars[res[id].i].time, p: res[id].p };
+      model.handles.push({ id, label: "", color: COLORS.div, ...q });
+      model.points.push({ ...q, kind: "div", confirmed: id === "a" || res.confirmed });
+    }
+    if (!res.type) return;
+    model.levels.push({ p: res.invalid, kind: "invalid" });
+    model.levelFrom = res.b.i;
   }
 
   // 자: 두 점 (첫 점을 누른 뒤에는 마우스 위치까지 미리 보기). 잰 값은 패널에 글로.
@@ -466,7 +493,34 @@ const Tools = (() => {
   }
 
   candles.attachPrimitive(prim);
-  const redraw = () => prim.requestUpdate?.();
+
+  // RSI 칸: 다이버전스의 두 RSI 저점을 잇는 선
+  const rsiPrim = {
+    requestUpdate: null,
+    attached({ requestUpdate }) { this.requestUpdate = requestUpdate; },
+    detached() {},
+    updateAllViews() {},
+    paneViews() {
+      return [{ zOrder: () => "top", renderer: () => ({
+        draw(target) { target.useMediaCoordinateSpace(({ context: ctx }) => drawRsiDiv(ctx)); },
+      }) }];
+    },
+  };
+  function drawRsiDiv(ctx) {
+    const d = model.div;
+    if (state.tool !== "div" || !d?.a?.rsi || !d.b.rsi) return;
+    const [p1, p2] = [d.a.rsi, d.b.rsi].map((q) => ({ x: ts().logicalToCoordinate(q.i), y: rsiLine.priceToCoordinate(q.v) }));
+    if ([p1.x, p1.y, p2.x, p2.y].some((v) => v == null)) return;
+    ctx.save();
+    ctx.strokeStyle = COLORS.div;
+    ctx.fillStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+    for (const p of [p1, p2]) { ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+    ctx.restore();
+  }
+  rsiLine.attachPrimitive(rsiPrim);
+  const redraw = () => { prim.requestUpdate?.(); rsiPrim.requestUpdate?.(); };
 
   // ---------- 패널 ----------
   function fmtBarTime(t) {
@@ -531,6 +585,7 @@ const Tools = (() => {
     if (state.tool === "pattern") { el.innerHTML = patternText(); return; }
     if (state.tool === "abc") { el.innerHTML = abcText(); return; }
     if (state.tool === "elliott") { el.innerHTML = elliottText(); return; }
+    if (state.tool === "div") { el.innerHTML = divText(); return; }
     if (state.tool === "ruler") { el.innerHTML = rulerText(); return; }
     if (state.tool === "fib") { el.innerHTML = fibText(); return; }
     if (state.tool === "rr") { el.innerHTML = rrText(); return; }
@@ -608,6 +663,25 @@ const Tools = (() => {
         <small><i class="lv" style="background:${COLORS.invalid}"></i>무효 가격 (A) ${vs(r.invalid)}</small>
         <small class="dim">목표가 = C에서 AB 길이의 1.0배, 1.618배</small></div>
       <div><b>상태</b><small>${status}</small><small class="dim">무효는 마감 봉 종가, 도달은 ${r.dir === "up" ? "고가" : "저가"} 기준</small></div>${note}`;
+  }
+
+  function divText() {
+    const r = model.div;
+    const note = `<small class="note">'후보'입니다. 매수 신호가 아닙니다. 강한 하락장에서는 나온 뒤에도 더 내려가는 일이 흔합니다.
+      저점 원을 끌어서 다른 봉의 저가로 옮길 수 있습니다.</small>`;
+    if (!r) return "";
+    const edited = r.edited ? ` <small class="edited">직접 고침</small>` : "";
+    if (!r.type && !r.a) return `<div><b>해당 없음</b>${edited}<small>${r.reason ?? ""}</small></div>${note}`;
+    const bars = state.bars, price = bars.at(-1).close;
+    const pt = (name, q) => `<small>${name} ${fmtBarTime(bars[q.i].time)} · ${fmtPrice(q.p)} · RSI ${q.rsi ? q.rsi.v.toFixed(1) : "-"}</small>`;
+    return `<div><b>${r.type ? "상승 다이버전스" : "해당 없음"}</b>${r.type ? ` <small class="tag-c">후보</small>` : ""}${edited}
+        <small>${r.type ? "가격 저점은 낮아지고 RSI 저점은 높아짐" : r.reason}</small></div>
+      <div><b>저점</b>${pt("앞", r.a)}${pt("뒤", r.b)}
+        <small>가격 ${fmtPct(r.b.p / r.a.p - 1)}${r.a.rsi && r.b.rsi ? ` · RSI ${r.b.rsi.v >= r.a.rsi.v ? "+" : ""}${(r.b.rsi.v - r.a.rsi.v).toFixed(1)}` : ""} · ${Math.abs(r.gap)}봉 간격</small>
+        <small class="dim">RSI는 저점 봉 앞뒤 2봉 안의 가장 낮은 값</small></div>
+      ${r.type ? `<div><b>상태</b><small>뒤 저점 ${r.ago}봉 전 · ${r.confirmed ? "확정" : `미확정 (오른쪽 ${r.ago}/${state.swingN}봉, 바뀔 수 있음)`}</small>
+        <small>지금 ${fmtPrice(price)} · 뒤 저점에서 ${fmtPct(price / r.b.p - 1)}</small>
+        <small><i class="lv" style="background:${COLORS.invalid}"></i>무효 가격 ${fmtPrice(r.invalid)} (그 아래로 마감)</small></div>` : ""}${note}`;
   }
 
   function elliottText() {

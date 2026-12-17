@@ -12,6 +12,9 @@ const RECO_FIELDS = [
   ["osLow", "4시간 RSI 하한", "", "oversold"],
   ["osHigh", "4시간 RSI 상한", "", "oversold"],
   ["patternMaxAgo", "이 봉 수보다 오래전에 돌파한 패턴은 제외", "봉", "pattern"],
+  ["divMaxAgo", "뒤 저점이 최근", "봉 안", "div"],
+  ["divRsiMax", "상승 다이버전스: 앞 저점의 RSI", "이하", "div,bt"],
+  ["divMaxGap", "상승 다이버전스: 두 저점 사이 간격", "봉 이하", "div,bt"],
   ["krTopN", "코스피·코스닥 각각 시가총액 상위 (최대 100)", "종목", "krflow,strise"],
   ["krMinRatio", "외국인·기관 각각 순매수가 그날 거래량의", "% 이상", "krflow,strise"],
   ["stMinValueEok", "주식: 최근 20일 평균 거래대금 하한", "억 원", "strise"],
@@ -47,6 +50,8 @@ const MODE_DESC = {
   oversold: "마감된 4시간봉 RSI가 정해진 구간(기본 25~30) 안에 있는 코인. RSI가 낮은 순서.",
   pattern: "1시간·4시간·일봉에서 가장 최근 패턴(삼각형·웨지·플래그·박스)이 잡힌 코인. "
     + "최근 3봉 안 돌파 → 진행 중(꼭짓점 가까운 순) → 그보다 앞서 돌파 순서. 스윙 판정 봉 수는 차트의 분석 도구 설정을 따릅니다.",
+  div: "4시간·일봉에서 가격 저점은 더 낮아졌는데 RSI 저점은 높아진 코인 (내리는 힘이 약해졌다는 뜻의 후보). "
+    + "마감된 봉만 보고, 뒤 저점 아래로 마감했으면 뺍니다. 저점이 최근인 순서. 저점 판정 봉 수는 차트의 분석 도구 설정을 따릅니다.",
   theme: "테마 (해외 흐름): 미국 테마 ETF가 S&P500보다 얼마나 강한지(1주·4주·12주)와, 같은 테마 국내 대표 종목이 코스피보다 얼마나 강한지를 나란히 봅니다. "
     + "해외 4주 초과 수익이 큰 순서. 줄을 누르면 종목이 펼쳐집니다. 수출·수급 근거는 아직 없습니다 (다음 단계).",
   krflow: "국내주식: 주도 섹터 후보(업종별 외국인+기관 순매수 합)와 외국인·기관이 함께 순매수하는 종목 (코스피·코스닥 시가총액 상위, ETF 제외). "
@@ -55,7 +60,7 @@ const MODE_DESC = {
   strise: "국내주식 (코스피·코스닥 시가총액 상위, ETF 제외): 마감된 일봉·주봉이 모두 종가 > MA20, MA20 상승 중, 종가 > VWMA100인 종목. "
     + "거래대금이 적거나, 일봉 RSI 과열이거나, MA20에서 너무 벌어진 종목은 뺍니다. 점수 = 가점 개수 (외국인·기관 함께 순매수 포함). "
     + "주식은 분봉이 약 1주일치뿐이라 일봉·주봉으로 봅니다. 성과 기록에는 저장하지 않습니다.",
-  bt: "검증: 차트의 매수/매도 후보 규칙을 과거 봉에 그대로 돌려 일정 시간 뒤 결과를 봅니다 (코인 4시간·24시간, 주식 1일·5일). "
+  bt: "검증: 차트의 매수/매도 후보 규칙을 과거 봉에 그대로 돌려 일정 시간 뒤 결과를 봅니다 (코인 4시간·24시간, 일봉과 주식은 1일·5일). "
     + "진입은 신호 봉 다음 봉 시가, 마감된 봉만. 아래 '붙인 조건'은 이 앱에 이미 있는 기준(가점·BTC 또는 시장 지수 추세)을 하나씩 더했을 때입니다.",
 };
 const PATTERN_UNIT_NAMES = { "1h": "1시간", "4h": "4시간", "1d": "일" };
@@ -76,7 +81,7 @@ const reco = {
 
 // 모드별 마지막 검색 결과를 기기에 저장한다 (새로고침·앱 재시작 뒤에도 그대로 보이게).
 // 검증(bt)은 받은 봉이 커서 저장하지 않는다. 성과 기록은 따로 저장된다.
-const SAVE_MODES = ["forflow", "today", "company", "mkmap", "brief", "watch", "rising", "oversold", "pattern", "theme", "krflow", "strise"];
+const SAVE_MODES = ["forflow", "today", "company", "mkmap", "brief", "watch", "rising", "oversold", "pattern", "div", "theme", "krflow", "strise"];
 for (const m of SAVE_MODES) {
   const r = store.get(`recoLast_${m}`, null);
   if (!r) continue;
@@ -169,6 +174,8 @@ function renderReco() {
 
   if (r.mode === "pattern") { $("reco-result").innerHTML = head + patternTable(r.results); return; }
 
+  if (r.mode === "div") { $("reco-result").innerHTML = head + divTable(r.results); return; }
+
   const scored = r.mode !== "oversold";
   const rows = r.results.map((c, i) => `<tr data-market="${c.market}"${c.unit ? ` data-unit="${c.unit}"` : ""}${c.kr ? ` data-kr-name="${esc(c.name)}" data-kr-market="${c.kr}"` : ""}>
       <td class="rank">${i + 1}</td>
@@ -213,6 +220,28 @@ function patternTable(results) {
     <tbody>${rows}</tbody></table>
     <p class="dim">모두 '후보'이며 매수/매도 신호가 아닙니다. 방향 미정 패턴은 ↑위·↓아래 두 경우를 함께 적었습니다.
       줄을 누르면 그 봉 차트로 이동해 패턴이 켜집니다.</p>`;
+}
+
+// 상승 다이버전스 결과 표: 두 저점의 가격과 RSI, 확정 여부, 무효 가격
+function divTable(results) {
+  const rows = results.map((c) => {
+    const d = c.div;
+    return `<tr data-market="${c.market}" data-unit="${c.unit}" data-tool="div">
+      <td><b>${esc(c.name)}</b><small>${c.market.slice(4)}</small></td>
+      <td class="num">${fmtPrice(c.price)}<small>뒤 저점에서 ${fmtPct(c.price / d.b.p - 1)}</small></td>
+      <td style="white-space:nowrap">${PATTERN_UNIT_NAMES[c.unit]}</td>
+      <td class="num">${fmtPrice(d.a.p)} → ${fmtPrice(d.b.p)}<small>${fmtPct(d.b.p / d.a.p - 1)} · ${d.gap}봉 간격</small></td>
+      <td class="num">${d.a.rsi.v.toFixed(1)} → ${d.b.rsi.v.toFixed(1)}<small>+${(d.b.rsi.v - d.a.rsi.v).toFixed(1)}</small></td>
+      <td>${d.ago}봉 전<small>${d.confirmed ? "확정" : "미확정 (바뀔 수 있음)"}</small></td>
+      <td class="num"><b>${fmtPrice(d.invalid)}</b>${c.price < d.invalid ? `<small class="broken">현재가가 이미 아래 (진행 중인 봉)</small>` : ""}</td>
+    </tr>`;
+  }).join("");
+  return `<table class="reco-table">
+    <thead><tr><th>후보</th><th>현재가</th><th>봉</th><th>가격 저점</th><th>RSI 저점</th><th>뒤 저점</th><th>무효 가격</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="dim">모두 '후보'이며 매수 신호가 아닙니다. 강한 하락장에서는 다이버전스가 나온 뒤에도 더 내려가는 일이 흔합니다.
+      <b>과거 검증 (2026-12-17, 코인 30개): 아무 때나 산 것보다 뚜렷이 낫지 않았습니다.</b> 자세한 값은 [검증]에서.
+      무효 가격 = 뒤 저점 (그 아래로 마감하면 무효). 줄을 누르면 그 봉 차트로 이동해 두 저점이 표시됩니다.</p>`;
 }
 
 // 국내 수급 결과 표. 줄을 누르면 최근 날짜별 수급을 펼쳐 본다 (차트는 없음).
@@ -550,6 +579,7 @@ const BATCH_ALL = [
   { mode: "brief", lane: "kr" }, { mode: "krflow", lane: "kr" }, { mode: "strise", lane: "kr" },
   { mode: "theme", lane: "kr" }, { mode: "mkmap", lane: "kr" }, { mode: "today", lane: "kr" },
   { mode: "watch", lane: "coin" }, { mode: "rising", lane: "coin" }, { mode: "oversold", lane: "coin" }, { mode: "pattern", lane: "coin" },
+  { mode: "div", lane: "coin" },
 ];
 let batchSel = new Set(store.get("batchModes", BATCH_ALL.map((b) => b.mode)));
 reco.batch = null; // { token, st: { 모드: { s: wait|run|done|fail|skip, note } }, at }
